@@ -117,6 +117,12 @@ function H.eq(actual, expected, what)
           "\n  got      " .. show(actual), 2)
   end
 end
+function H.match(actual, regex, what)
+  if not actual:match(regex) then
+    error((what or "value") .. ":\n  expected /" .. regex ..
+          "\n  got      " .. show(actual), 2)
+  end
+end
 function H.ok(cond, what)
   if not cond then error(what or "expected a true value", 2) end
 end

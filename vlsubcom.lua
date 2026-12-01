@@ -123,7 +123,7 @@ https://github.com/opensubtitles/vlsub-opensubtitles-com/commits/main
 
             --[[ Global var ]]--
 
-local app_name = "VLSub OpenSubtitles.com";  
+local app_name = "VLSub OpenSubtitles.com";
 local app_version = "1.4.0";
 local app_useragent = app_name.." v"..app_version;
 
@@ -1808,43 +1808,35 @@ end
 -- @return string - Sanitized filename safe for all platforms
 local function sanitize_filename(filename, max_length)
   if not filename or filename == "" then
-    return "subtitle"
+    return "subtitle-" ..
+      os.date("%Y%m%d-%H%M%S") .. "-" ..
+      string.char(math.random(97, 97+25)) .. string.char(math.random(97, 97+25)) .. string.char(math.random(97, 97+25)) .. string.char(math.random(97, 97+25))
   end
-
-  max_length = max_length or 180
 
   -- Step 1: Remove trailing dots and spaces FIRST (Windows quirk - not allowed)
   local sanitized = string.gsub(filename, "[%. ]+$", "")
 
-  -- Step 2: Replace Windows forbidden characters with underscores
+  -- Step 2: Replace Windows forbidden characters with underscores (Linux/macOS only forbid /)
   -- Forbidden: < > : " / \ | ? *
   sanitized = string.gsub(sanitized, "[<>:\"/\\|?*]", "_")
 
-  -- Step 3: Collapse multiple spaces/underscores into single underscore
-  sanitized = string.gsub(sanitized, "%s+", "_")
-  sanitized = string.gsub(sanitized, "_+", "_")
-
-  -- Step 4: Remove leading/trailing underscores
-  sanitized = string.gsub(sanitized, "^_+", "")
-  sanitized = string.gsub(sanitized, "_+$", "")
-
-  -- Step 5: Truncate to max_length if needed
+  -- Step 3: Truncate to max_length if needed
+  max_length = max_length or 180
   if #sanitized > max_length then
     sanitized = string.sub(sanitized, 1, max_length)
 
-    -- Step 6: Don't leave half of a multi-byte UTF-8 character at the cut
+    -- Step 3.5: Don't leave half of a multi-byte UTF-8 character at the cut
     -- UTF-8 continuation bytes: 10xxxxxx (128-191, \128-\191)
     -- UTF-8 start bytes: 11xxxxxx (192-255, \192-\255)
     -- This pattern removes any incomplete UTF-8 sequence at the end
     sanitized = string.gsub(sanitized, "[\192-\255][\128-\191]*$", "")
-
-    -- Remove trailing underscore if truncation left one
-    sanitized = string.gsub(sanitized, "_+$", "")
   end
 
-  -- Step 7: Ensure we didn't create an empty filename
+  -- Step 4: Ensure we didn't create an empty filename
   if sanitized == "" then
-    return "subtitle"
+    return "subtitle-" ..
+      os.date("%Y%m%d-%H%M%S") .. "-" ..
+      string.char(math.random(97, 97+25)) .. string.char(math.random(97, 97+25)) .. string.char(math.random(97, 97+25)) .. string.char(math.random(97, 97+25))
   end
 
   return sanitized

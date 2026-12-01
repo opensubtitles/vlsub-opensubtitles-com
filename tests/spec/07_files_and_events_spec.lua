@@ -1,6 +1,6 @@
 -- File naming, pure helpers, window plumbing, VLC callbacks, update check.
 local H = ...
-local describe, it, known_bug, eq, ok, has = H.describe, H.it, H.known_bug, H.eq, H.ok, H.has
+local describe, it, known_bug, eq, match, ok, has = H.describe, H.it, H.known_bug, H.eq, H.match, H.ok, H.has
 local api, json = H.fake_api, H.json
 
 local function save(env, name, item, content)
@@ -43,9 +43,9 @@ describe("subtitle file names", function()
     eq(stem, string.rep("\195\169", #stem / 2))
   end)
 
-  it("trailing dots and spaces are removed; an empty result becomes 'subtitle'", function()
+  it("trailing dots and spaces are removed; an empty result becomes 'subtitle-${date}-${rand}'", function()
     eq(saved_name("Movie. . ."), "Movie.en.srt")
-    eq(saved_name("???"), "subtitle.en.srt")
+    match(saved_name(" . "), "subtitle--%d%d%d%d%d%d%d%d--%d%d%d%d%d%d--%w%w%w%w.en.srt")
   end)
 
   it("empty subtitle content is refused", function()
