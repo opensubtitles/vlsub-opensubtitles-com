@@ -8,6 +8,8 @@ local api, json = H.fake_api, H.json
 
 local API = "api.opensubtitles.com/api/v1"
 local BUNNY = 4224334 -- first row of the recorded search: Big Buck Bunny (2008), file 4311373
+local PAGE = "https://www.opensubtitles.com/en/subtitles/big_buck_bunny" -- its page (the result's url)
+local function linked(text) return "<a href='" .. PAGE .. "'>" .. text .. "</a>" end
 
 -- A video playing, a search made, the server answering the feedback calls.
 -- o.routes: { ["PUT /subtitles/rating"] = fixture name or function(req) }
@@ -102,7 +104,7 @@ describe("feedback: asked after watching", function()
     watched(env, 0.8)
     local q = question(env)
     ok(q, "the question")
-    eq(q.text, "You watched Big Buck Bunny (2008) with these subtitles - how were they?")
+    eq(q.text, "You watched " .. linked("Big Buck Bunny (2008)") .. " with these subtitles - how were they?")
     q.send:_click()
     has(env.message(), "Choose a rating first.")
     eq(calls(env, "PUT"), 0)
@@ -116,7 +118,7 @@ describe("feedback: asked after watching", function()
     eq(req.body.video.moviebytesize, 200000)
     eq(#req.body.video.moviehash, 16)
     has(req.body.client, "VLSub")
-    has(env.message(), "Thank you! Your rating is saved.")
+    has(env.message(), "Thank you! Your rating is saved. " .. linked("Big Buck Bunny (2008)"))
     eq(question(env), nil, "asked once")
     trigger_menu(1)
     eq(question(env), nil, "and not again")
@@ -192,7 +194,7 @@ describe("feedback: asked after watching", function()
     question(env).more:_click()
     local d = env.ui()
     has(d.title, "Rate subtitles")
-    eq(d:_at(2, 1, "label").text, "Big Buck Bunny (2008) - big_buck_bunny")
+    eq(d:_at(2, 1, "label").text, linked("Big Buck Bunny (2008) - big_buck_bunny"))
   end)
 
   it("without an account nothing is asked, and Rate says what to do", function()
@@ -239,7 +241,7 @@ describe("feedback: the Rate window", function()
     local env = launch({ routes = { ["GET /subtitles/feedback"] = "feedback_rated" } })
     env.results():_select(1)
     local w = rate_window(env)
-    eq(w.target.text, "Big Buck Bunny - big_buck_bunny")
+    eq(w.target.text, linked("Big Buck Bunny - big_buck_bunny"))
     eq(w.status.text, "Your rating: ★★☆☆☆ Poor") -- recorded: your_rating 2
     eq(w.rating.values[1].text, "★★☆☆☆ Poor", "the rating given is preselected")
     w.rating:_choose(5)
@@ -275,7 +277,20 @@ describe("feedback: the Rate window", function()
     download(env)
     env.results().selected = {}
     local w = rate_window(env)
-    eq(w.target.text, "Big Buck Bunny (2008) - big_buck_bunny")
+    eq(w.target.text, linked("Big Buck Bunny (2008) - big_buck_bunny"))
+  end)
+
+  it("a page link only for an https address of the site's kind; else the name alone", function()
+    local env = launch()
+    download(env)
+    local stored = json.decode(H.read_file(env.dir .. "/vlsub_feedback.json"))
+    eq(stored.records[1].url, PAGE, "kept with the subtitle loaded")
+    for _, url in ipairs({ "javascript:alert(1)", "http://example.com/x", "https://x.y/a'b", "" }) do
+      openSub.itemStore[1].url = url
+      env.results():_select(1)
+      eq(rate_window(env).target.text, "Big Buck Bunny - big_buck_bunny", url)
+      trigger_menu(1)
+    end
   end)
 
   it("nothing at all: says so, and offers the subtitle file next to the video", function()

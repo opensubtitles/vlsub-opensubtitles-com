@@ -116,6 +116,17 @@ EXCEPTIONS[10] = {
      .. "to /subtitles/feedback after a search, when logged in); the askFeedback setting and "
      .. "vlsub_feedback.json. Left out of the comparison; nothing else may change.",
 }
+EXCEPTIONS[11] = {
+  name = "manual-download link to the subtitle's page",
+  why = "bug fix: the 'Download link' of the manual download mode pointed to "
+     .. "https://www.opensubtitles.com/subtitles/<id>, which answers 410 Gone; it points to "
+     .. "the result's own page (the API's url) now. In that message the link's address "
+     .. "is not compared; the message and its text must be the same.",
+}
+local function same_download_link(text) -- exception 11
+  if not text:find("Download link:", 1, true) then return text end
+  return (text:gsub("<a href='https://www%.opensubtitles%.com/[^']*'>", "<a href='<SUBTITLE PAGE>'>"))
+end
 local function is_feedback_request(text) -- exception 10
   return text:find("/api/v1/subtitles/feedback", 1, true) ~= nil
 end
@@ -179,6 +190,7 @@ local function make_normaliser(env)
   local home_index = env.home:match("(%d+)$")
   return function(text)
     if type(text) ~= "string" then return text end
+    text = same_download_link(text)
     for new_text, old_text in pairs(EXCEPTIONS[9].reworded) do -- exception 9
       local at = text:find(new_text, 1, true)
       if at then text = text:sub(1, at - 1) .. old_text .. text:sub(at + #new_text) end
@@ -473,5 +485,6 @@ print(string.format("\n%d sessions, %d steps compared on %s: %d identical, %d di
 -- comparing against an older script (CANDIDATE / baseline swapped by hand).
 print("baseline: v" .. tostring((H.read_file(BASELINE) or ""):match('local app_version = "([^"]+)"'))
   .. "   agreed exceptions: " .. EXCEPTIONS[1].name .. "; " .. EXCEPTIONS[7].name
-  .. "; " .. EXCEPTIONS[8].name .. "; " .. EXCEPTIONS[9].name .. "; " .. EXCEPTIONS[10].name)
+  .. "; " .. EXCEPTIONS[8].name .. "; " .. EXCEPTIONS[9].name .. "; " .. EXCEPTIONS[10].name
+  .. "; " .. EXCEPTIONS[11].name)
 os.exit(failed == 0 and 0 or 1)

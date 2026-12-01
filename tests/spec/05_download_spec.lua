@@ -120,6 +120,16 @@ describe("download", function()
     local first = api.fixture_json("search_name_en").data[1]
     download(env, 1)
     eq(#env.server:seen(DOWNLOAD), 0)
+    -- the result's own page: ".../subtitles/<id>" answers 410 Gone (2026-12-01)
+    has(env.message(), "<a href='" .. first.attributes.url .. "'>")
+    lacks(env.message(), "/subtitles/" .. first.attributes.subtitle_id)
+  end)
+
+  it("manual mode, a result without a page address: the old address by id", function()
+    local env = searched({ config = { downloadBehaviour = "manual" } })
+    local first = api.fixture_json("search_name_en").data[1]
+    openSub.itemStore[1].url = nil
+    download(env, 1)
     has(env.message(), "https://www.opensubtitles.com/subtitles/" .. first.attributes.subtitle_id)
   end)
 

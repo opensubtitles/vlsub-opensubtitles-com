@@ -5253,6 +5253,16 @@ end
 -- Enhanced download_subtitles_v2 function with better no-video handling
 -- `not_by_click` is true when the download was not asked for by the Download
 -- button (see subtitle_list_click_handler).
+-- "<a href='url'>text</a>" for a plain https address of a page on the site,
+-- otherwise the text alone
+local function page_link(url, text)
+  text = string.gsub(tostring(text or ""), "[<>&]", "")
+  if type(url) == "string" and string.match(url, "^https://[%w%.%-]+/[%w%-%._~/%%]*$") then
+    return "<a href='" .. url .. "'>" .. text .. "</a>"
+  end
+  return text
+end
+
 function download_subtitles_v2(not_by_click)
   -- Refresh file info to get current playing item's directory
   openSub.getFileInfo()
@@ -5288,9 +5298,14 @@ function download_subtitles_v2(not_by_click)
     local link = "<span style='color:#181'>"
     link = link.."<b>"..lang["mess_dowload_link"]..":</b>"
     link = link.."</span> &nbsp;"
-    link = link.."<a href='https://www.opensubtitles.com/subtitles/"..
-      (item.SubtitleID or item.SubHash).."'>"
-    link = link..(item.MovieReleaseName or item.SubFileName).."</a>"
+    -- the result's own page (".../subtitles/<id>" answers 410 Gone since the
+    -- site moved; kept only for a result without an address)
+    local page = page_link(item.url, item.MovieReleaseName or item.SubFileName)
+    if not page:find("^<a ") then
+      page = "<a href='https://www.opensubtitles.com/subtitles/"..
+        (item.SubtitleID or item.SubHash).."'>"..(item.MovieReleaseName or item.SubFileName).."</a>"
+    end
+    link = link..page
 
     setMessage(link)
     return false
@@ -6678,16 +6693,6 @@ local function upload_fields()
   return fields, nil, data
 end
 
--- "<a href='url'>text</a>" for a plain https address of a page on the site,
--- otherwise the text alone
-local function page_link(url, text)
-  text = string.gsub(tostring(text or ""), "[<>&]", "")
-  if type(url) == "string" and string.match(url, "^https://[%w%.%-]+/[%w%-%._~/%%]*$") then
-    return "<a href='" .. url .. "'>" .. text .. "</a>"
-  end
-  return text
-end
-
 -- "Already on OpenSubtitles", with a link to that subtitle's page when it
 -- can be found. The API gives only its id (duplicate_of); its page address
 -- comes with the film's subtitles in that language (/subtitles?id= is the
@@ -6935,6 +6940,7 @@ function feedback_note_loaded(item)
     subtitle_id = tonumber(item.SubtitleID), file_id = tonumber(item.FileID),
     title = title or item.MovieReleaseName or item.SubFileName,
     release = item.MovieReleaseName or item.SubFileName,
+    url = item.url,
     uri = uri, duration = duration and duration > 0 and duration or nil,
     loaded_at = os.time(), position = position or 0,
     moviehash = openSub.file.hash ~= "" and openSub.file.hash or nil,
@@ -7079,7 +7085,7 @@ function feedback_add_prompt()
   if not record then
     return
   end
-  dlg:add_label(tr("ui_feedback_ask", tostring(record.title or record.release or "?")), 1, 12, 6, 1)
+  dlg:add_label(tr("ui_feedback_ask", page_link(record.url, record.title or record.release or "?")), 1, 12, 6, 1)
   input_table["fb_rating"] = dlg:add_dropdown(1, 13, 1, 1)
   Feedback.add_rating_choices(input_table["fb_rating"])
   input_table["fb_sync"] = dlg:add_dropdown(2, 13, 2, 1)
@@ -7103,7 +7109,8 @@ function feedback_prompt_send()
     rating, input_table["fb_sync"]:get_value())
   if ok then
     trigger_menu(1) -- without the question
-    setMessage(success_tag(strings.ui_feedback_saved))
+    local link = record.url and page_link(record.url, record.title or record.release or record.url)
+    setMessage(success_tag(strings.ui_feedback_saved) .. (link and link ~= "" and " " .. link or ""))
   else
     setMessage(error_tag(problem))
   end
@@ -7176,18 +7183,20 @@ function show_feedback(record)
   end
   local target
   if type(record) == "table" and record.subtitle_id then
-    target = { subtitle_id = record.subtitle_id, title = record.title, release = record.release, record = record }
+    target = { subtitle_id = record.subtitle_id, title = record.title, release = record.release, url = record.url,
+               record = record }
   else
     local index = input_table["mainlist"] and has_results() and get_first_sel(input_table["mainlist"]) or 0
     local item = index > 0 and openSub.itemStore[index]
     if item and not item.OnDemand and tonumber(item.SubtitleID) then
       target = { subtitle_id = tonumber(item.SubtitleID), title = item.FeatureTitle,
-                 release = item.MovieReleaseName or item.SubFileName }
+                 release = item.MovieReleaseName or item.SubFileName, url = item.url }
     else
       local records = Feedback.load().records
       local last = records[#records]
       if last then
-        target = { subtitle_id = last.subtitle_id, title = last.title, release = last.release, record = last }
+        target = { subtitle_id = last.subtitle_id, title = last.title, release = last.release, url = last.url,
+                   record = last }
       end
     end
   end
@@ -7239,7 +7248,7 @@ function Feedback.target_text()
   if target.title and target.release and target.title ~= target.release then
     text = tostring(target.title) .. " - " .. text
   end
-  return text
+  return page_link(target.url, text) -- the subtitle's page, to check it online
 end
 
 function Feedback.status_text()
