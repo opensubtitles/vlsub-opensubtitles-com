@@ -90,11 +90,12 @@ local function rate_window(env)
   local d = env.ui()
   return {
     target = d:_at(2, 1, "label"), path = d:_at(2, 2, "text_input"), use_file = d:_at(4, 2, "button"),
-    rating = d:_at(2, 3, "dropdown"), sync = d:_at(3, 3, "dropdown"),
-    send = d:_at(2, 4, "button"), remove = d:_at(3, 4, "button"),
-    thank = d:_at(2, 5, "button"), unthank = d:_at(3, 5, "button"),
-    reason = d:_at(2, 6, "dropdown"), comment = d:_at(2, 7, "text_input"), report = d:_at(4, 7, "button"),
-    status = d:_at(1, 8, "label"), ask = d:_at(1, 10, "button"), back = d:_at(4, 10, "button"),
+    choose = d:_at(2, 2, "button"),
+    rating = d:_at(2, 3, "dropdown"), sync = d:_at(2, 4, "dropdown"),
+    send = d:_at(2, 5, "button"), remove = d:_at(3, 5, "button"),
+    thank = d:_at(2, 6, "button"), unthank = d:_at(3, 6, "button"),
+    reason = d:_at(2, 7, "dropdown"), comment = d:_at(2, 8, "text_input"), report = d:_at(4, 8, "button"),
+    status = d:_at(1, 9, "label"), ask = d:_at(1, 11, "button"), back = d:_at(4, 11, "button"),
   }
 end
 
@@ -520,7 +521,7 @@ describe("feedback: reporting a problem", function()
     env.results():_select(1)
     env.ui():_button("Rate$"):_click()
     eq(last(env, "/infos/report_reasons").query.language, "cs")
-    has(env.ui():_at(2, 6, "dropdown").values[2].text, "Chyby synchronizace")
+    has(env.ui():_at(2, 7, "dropdown").values[2].text, "Chyby synchronizace")
 
     local other = launch({ routes = { ["GET /infos/report_reasons"] = function() return api.response(500, {}) end } })
     other.results():_select(1)
@@ -547,12 +548,12 @@ describe("feedback: Choose... (the system's file picker)", function()
     local path = env.dir_video .. "/mine.srt"
     H.write_file(path, "1\n00:00:01,000 --> 00:00:02,000\nThere is no spoon.\n")
     local w = rate_window(env)
-    local choose = env.ui():_at(3, 2, "button")
-    eq(choose.text, "Choose...")
+    eq(w.choose.text, "Choose...")
+    eq(w.path, nil, "no path to type")
+    eq(w.use_file, nil)
     state.answer = path .. "\n"
-    choose:_click()
+    w.choose:_click()
     has(state.commands[#state.commands], "--filename='" .. env.dir_video .. "/'")
-    eq(w.path:get_text(), path)
     eq(w.target.text, "File mine.srt")
     w.thank:_click()
     local md5 = H.real_popen('md5sum "' .. path .. '"'):read("*l"):match("^%x+")
@@ -564,7 +565,7 @@ describe("feedback: Choose... (the system's file picker)", function()
     local env = launch({ popen = picker(state, "kdialog") })
     local w = rate_window(env)
     local before = w.target.text
-    env.ui():_at(3, 2, "button"):_click()
+    w.choose:_click()
     has(state.commands[#state.commands], "kdialog ")
     eq(w.target.text, before)
     eq(env.message(), "")
@@ -574,18 +575,25 @@ describe("feedback: Choose... (the system's file picker)", function()
     local state = { commands = {}, answer = "" }
     local env = launch({ popen = picker(state), macos = true })
     local w = rate_window(env)
-    w.path:set_text("/Users/me/it's here/old.srt")
-    env.ui():_at(3, 2, "button"):_click()
+    local folder = H.tmpdir() .. "/it's here"
+    H.real_execute('mkdir -p "' .. folder .. '"')
+    H.write_file(folder .. "/old.srt", "1\n00:00:01,000 --> 00:00:02,000\nOld\n")
+    state.answer = folder .. "/old.srt\n"
+    w.choose:_click()
+    eq(w.target.text, "File old.srt")
+    state.answer = ""
+    w.choose:_click() -- starts where the last file was
     local cmd = state.commands[#state.commands]
     has(cmd, "osascript ")
     has(cmd, "choose file with prompt (item 1 of argv) default location ((POSIX file (item 2 of argv)) as alias)")
-    has(cmd, "'return POSIX path of chosen' -e 'end run' 'Choose a subtitle file' '/Users/me/it'\\''s here/'")
+    has(cmd, "'return POSIX path of chosen' -e 'end run' 'Choose a subtitle file' '"
+      .. folder:gsub("'", "'\\''") .. "/'")
   end)
 
   it("no picker: no button; Use this file as before", function()
     local env = launch()
-    rate_window(env)
-    eq(env.ui():_at(3, 2, "button"), nil)
-    ok(env.ui():_at(4, 2, "button"), "Use this file")
+    local w = rate_window(env)
+    eq(w.choose, nil)
+    ok(w.path and w.use_file, "path field and Use this file")
   end)
 end)

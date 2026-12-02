@@ -576,6 +576,7 @@ local strings = {
   ui_upload_title = "Upload subtitles",
   ui_upload_file = "Subtitle file",
   ui_upload_other_path = "Or full path of the file",
+  ui_upload_other_file = "Or another file",
   ui_upload_language = "Language",
   ui_upload_film = "Film",
   ui_upload_imdb = "IMDb id, link or title",
@@ -6631,10 +6632,11 @@ function interface_upload()
   end
   input_table["upload_file"]:add_value(#candidates == 0 and strings.ui_upload_no_files or strings.ui_none, 0)
 
-  dlg:add_label(strings.ui_upload_other_path .. ":", 1, next_row(), 1, 1)
-  if find_file_picker() then
-    input_table["upload_path"] = dlg:add_text_input("", 2, row, 2, 1)
-    dlg:add_button(strings.ui_choose_file, upload_choose_file, 4, row, 1, 1)
+  dlg:add_label((find_file_picker() and strings.ui_upload_other_file or strings.ui_upload_other_path) .. ":",
+    1, next_row(), 1, 1)
+  input_table["upload_path"] = nil
+  if find_file_picker() then -- the picked file joins the list above
+    dlg:add_button(strings.ui_choose_file, upload_choose_file, 2, row, 1, 1)
   else
     input_table["upload_path"] = dlg:add_text_input("", 2, row, 3, 1)
   end
@@ -6712,8 +6714,8 @@ end
 -- file: sent without the video's hash, like a typed path); its language
 -- and episode are read again; what was typed stays
 function upload_choose_file()
-  local typed = trim(input_table["upload_path"]:get_text() or "")
-  local folder = string.match(typed, "^(.*[/\\])") or openSub.file.dir
+  local last = upload_state.picked_dir or ""
+  local folder = last ~= "" and last or openSub.file.dir
   local path = pick_file(folder)
   if not path then
     return
@@ -6728,6 +6730,7 @@ function upload_choose_file()
     end
   end
   local chosen = { name = upload_basename(path), path = path, picked = true }
+  upload_state.picked_dir = string.match(path, "^(.*[/\\])")
   table.insert(candidates, 1, chosen)
   upload_state.candidates = candidates
   upload_state.language = upload_detect_language(chosen)
@@ -7585,48 +7588,49 @@ function interface_feedback()
   dlg:add_label(strings.ui_feedback_subtitle .. ":", 1, 1, 1, 1)
   input_table["fb_target"] = dlg:add_label(Feedback.target_text(), 2, 1, 3, 1)
 
+  -- another file: the system's picker; a path field only without one
   dlg:add_label(strings.ui_feedback_file .. ":", 1, 2, 1, 1)
-  local first = upload_candidates()[1]
-  local shown = Feedback.path_shown or not Feedback.target and first and first.path or ""
+  input_table["fb_path"] = nil
   if find_file_picker() then
-    input_table["fb_path"] = dlg:add_text_input(shown, 2, 2, 1, 1)
-    dlg:add_button(strings.ui_choose_file, feedback_choose_file, 3, 2, 1, 1)
+    dlg:add_button(strings.ui_choose_file, feedback_choose_file, 2, 2, 1, 1)
   else
+    local first = upload_candidates()[1]
+    local shown = Feedback.path_shown or not Feedback.target and first and first.path or ""
     input_table["fb_path"] = dlg:add_text_input(shown, 2, 2, 2, 1)
+    dlg:add_button(strings.ui_feedback_use_file, feedback_use_file, 4, 2, 1, 1)
   end
-  dlg:add_button(strings.ui_feedback_use_file, feedback_use_file, 4, 2, 1, 1)
 
   dlg:add_label(strings.ui_feedback_your_rating .. ":", 1, 3, 1, 1)
-  input_table["fb_rating"] = dlg:add_dropdown(2, 3, 1, 1)
+  input_table["fb_rating"] = dlg:add_dropdown(2, 3, 2, 1)
   Feedback.add_rating_choices(input_table["fb_rating"], mine.rating)
-  input_table["fb_sync"] = dlg:add_dropdown(3, 3, 2, 1)
+  input_table["fb_sync"] = dlg:add_dropdown(2, 4, 2, 1)
   Feedback.add_sync_choices(input_table["fb_sync"])
 
-  dlg:add_button(strings.ui_feedback_send, feedback_send, 2, 4, 1, 1)
-  dlg:add_button(strings.ui_feedback_remove_rating, feedback_remove_rating, 3, 4, 1, 1)
+  dlg:add_button(strings.ui_feedback_send, feedback_send, 2, 5, 1, 1)
+  dlg:add_button(strings.ui_feedback_remove_rating, feedback_remove_rating, 3, 5, 1, 1)
 
-  dlg:add_label(strings.ui_feedback_uploader .. ":", 1, 5, 1, 1)
-  dlg:add_button("♥ " .. strings.ui_feedback_thank, feedback_thank, 2, 5, 1, 1)
-  dlg:add_button(strings.ui_feedback_unthank, feedback_unthank, 3, 5, 1, 1)
+  dlg:add_label(strings.ui_feedback_uploader .. ":", 1, 6, 1, 1)
+  dlg:add_button("♥ " .. strings.ui_feedback_thank, feedback_thank, 2, 6, 1, 1)
+  dlg:add_button(strings.ui_feedback_unthank, feedback_unthank, 3, 6, 1, 1)
 
-  dlg:add_label(strings.ui_feedback_problem .. ":", 1, 6, 1, 1)
-  input_table["fb_reason"] = dlg:add_dropdown(2, 6, 3, 1)
+  dlg:add_label(strings.ui_feedback_problem .. ":", 1, 7, 1, 1)
+  input_table["fb_reason"] = dlg:add_dropdown(2, 7, 3, 1)
   input_table["fb_reason"]:add_value(strings.ui_feedback_choose_problem, 0)
   Feedback.shown_reasons = Feedback.reason_list()
   for id, row in ipairs(Feedback.shown_reasons) do
     input_table["fb_reason"]:add_value(row.label, id)
   end
-  dlg:add_label(strings.ui_feedback_comment .. ":", 1, 7, 1, 1)
-  input_table["fb_comment"] = dlg:add_text_input("", 2, 7, 2, 1)
-  dlg:add_button(strings.ui_feedback_report, feedback_report, 4, 7, 1, 1)
+  dlg:add_label(strings.ui_feedback_comment .. ":", 1, 8, 1, 1)
+  input_table["fb_comment"] = dlg:add_text_input("", 2, 8, 2, 1)
+  dlg:add_button(strings.ui_feedback_report, feedback_report, 4, 8, 1, 1)
 
-  input_table["fb_status"] = dlg:add_label(Feedback.status_text(), 1, 8, 4, 1)
+  input_table["fb_status"] = dlg:add_label(Feedback.status_text(), 1, 9, 4, 1)
   local two_empty_lines = "&nbsp;<br>&nbsp;" -- macOS does not grow the window for a message
-  input_table["message"] = dlg:add_label(on_macos() and two_empty_lines or "", 1, 9, 4, 1)
+  input_table["message"] = dlg:add_label(on_macos() and two_empty_lines or "", 1, 10, 4, 1)
 
   input_table["fb_ask"] = dlg:add_button(openSub.option.askFeedback == false and strings.ui_feedback_ask_off
-    or strings.ui_feedback_ask_on, feedback_toggle_asking, 1, 10, 2, 1)
-  dlg:add_button(strings.ui_feedback_back, show_main, 4, 10, 1, 1)
+    or strings.ui_feedback_ask_on, feedback_toggle_asking, 1, 11, 2, 1)
+  dlg:add_button(strings.ui_feedback_back, show_main, 4, 11, 1, 1)
 end
 
 -- The window's subtitle, or nil (and says so)
@@ -7641,17 +7645,17 @@ end
 -- it was uploaded; a downloaded one is changed by the download)
 -- "Choose...": the picked file goes into the field and is used at once
 function feedback_choose_file()
-  local current = trim(input_table["fb_path"]:get_text() or "")
+  local current = Feedback.target and Feedback.target.path or Feedback.path_shown or ""
   local folder = string.match(current, "^(.*[/\\])") or openSub.file.dir
   local path = pick_file(folder)
   if path then
-    input_table["fb_path"]:set_text(path)
-    feedback_use_file()
+    feedback_use_file(path)
   end
 end
 
-function feedback_use_file()
-  local path = trim(input_table["fb_path"]:get_text() or "")
+-- "Use this file" (the typed path), or a file picked
+function feedback_use_file(picked)
+  local path = type(picked) == "string" and picked or trim(input_table["fb_path"]:get_text() or "")
   if path == "" then
     setMessage(error_tag(strings.ui_feedback_need_path))
     return
@@ -7676,6 +7680,7 @@ function feedback_use_file()
                         release = tr("ui_feedback_from_file", name) }
     Feedback.mine = nil
   end
+  Feedback.target.path = path -- the picker starts in its folder next time
   input_table["fb_target"]:set_text(Feedback.target_text())
   input_table["fb_status"]:set_text(Feedback.status_text())
   setMessage("")
