@@ -664,7 +664,11 @@ local strings = {
   ui_upload_already_at = "This subtitle is already on OpenSubtitles: %s - nothing to upload.",
   ui_upload_would_be_rejected = "The upload would be refused: %s",
   ui_upload_would_be_reviewed = "Ready - a moderator will check it before it appears.",
-  ui_upload_warning = "Check",
+  ui_upload_warning = "Note",
+  ui_upload_review = "Ready to upload - please look it over:",
+  ui_upload_edit = "✎ Edit",
+  ui_upload_video = "Video",
+  ui_upload_video_hash = "%s (its hash goes with the subtitle)",
   ui_upload_warn_language = "the text reads as %s, but Language is %s.",
   ui_upload_warn_runs_past = "the subtitles run to %s, past the end of this video (%s): another version or frame rate?",
   ui_upload_warn_ends_early = "the subtitles end at %s, but this video is %s long: another version?",
@@ -6629,23 +6633,43 @@ local CHOICE_AUTO = { { nil, "ui_upload_auto" }, { true, "int_bool_true" }, { fa
 -- mean, and nobody could tell the two apart - asked for by the owner)
 local CHOICE_TRANSLATION = { { "person", "ui_upload_by_person" }, { "ai", "ui_upload_by_ai" } }
 
-local function add_choices(dropdown, choices)
+-- The chosen entry first: VLC shows the first one as selected
+local function add_choices(dropdown, choices, chosen)
+  if choices[chosen or 0] then
+    dropdown:add_value(strings[choices[chosen][2]], chosen)
+  end
   for id, choice in ipairs(choices) do
-    dropdown:add_value(strings[choice[2]], id)
+    if id ~= chosen then
+      dropdown:add_value(strings[choice[2]], id)
+    end
   end
 end
 
 function interface_upload()
+  if upload_state.review then -- after a passing Check: read-only
+    return interface_upload_review()
+  end
   local candidates = upload_state.candidates or {}
+  local form = upload_state.form or {} -- what was chosen before Check / Choose
   local row = 0
   local function next_row() row = row + 1 return row end
 
   dlg:add_label(strings.ui_upload_file .. ":", 1, next_row(), 1, 1)
   input_table["upload_file"] = dlg:add_dropdown(2, row, 3, 1)
-  for id, candidate in ipairs(candidates) do
-    input_table["upload_file"]:add_value(candidate.name, id)
+  local none = #candidates == 0 and strings.ui_upload_no_files or strings.ui_none
+  if form.file == 0 then
+    input_table["upload_file"]:add_value(none, 0)
+  elseif candidates[form.file or 0] then
+    input_table["upload_file"]:add_value(candidates[form.file].name, form.file)
   end
-  input_table["upload_file"]:add_value(#candidates == 0 and strings.ui_upload_no_files or strings.ui_none, 0)
+  for id, candidate in ipairs(candidates) do
+    if id ~= form.file then
+      input_table["upload_file"]:add_value(candidate.name, id)
+    end
+  end
+  if form.file ~= 0 then
+    input_table["upload_file"]:add_value(none, 0)
+  end
 
   dlg:add_label((find_file_picker() and strings.ui_upload_other_file or strings.ui_upload_other_path) .. ":",
     1, next_row(), 1, 1)
@@ -6653,12 +6677,12 @@ function interface_upload()
   if find_file_picker() then -- the picked file joins the list above
     dlg:add_button(strings.ui_choose_file, upload_choose_file, 2, row, 1, 1)
   else
-    input_table["upload_path"] = dlg:add_text_input("", 2, row, 3, 1)
+    input_table["upload_path"] = dlg:add_text_input(form.path or "", 2, row, 3, 1)
   end
 
   dlg:add_label(strings.ui_upload_language .. ":", 1, next_row(), 1, 1)
   input_table["upload_language"] = dlg:add_dropdown(2, row, 2, 1)
-  local wanted = upload_state.language or openSub.option.language
+  local wanted = form.language or upload_state.language or openSub.option.language
   local languages = openSub.conf.languages or {}
   for id, language in ipairs(languages) do
     if language[1] == wanted then
@@ -6684,15 +6708,15 @@ function interface_upload()
 
   dlg:add_label(strings.ui_filter_hearing_impaired .. ":", 1, next_row(), 1, 1)
   input_table["upload_hi"] = dlg:add_dropdown(2, row, 1, 1)
-  add_choices(input_table["upload_hi"], CHOICE_AUTO)
+  add_choices(input_table["upload_hi"], CHOICE_AUTO, form.hi)
 
   dlg:add_label(strings.ui_filter_foreign_parts .. ":", 1, next_row(), 1, 1)
   input_table["upload_foreign"] = dlg:add_dropdown(2, row, 1, 1)
-  add_choices(input_table["upload_foreign"], CHOICE_AUTO)
+  add_choices(input_table["upload_foreign"], CHOICE_AUTO, form.foreign)
 
   dlg:add_label(strings.ui_upload_translation .. ":", 1, next_row(), 1, 1)
   input_table["upload_translation"] = dlg:add_dropdown(2, row, 2, 1)
-  add_choices(input_table["upload_translation"], CHOICE_TRANSLATION)
+  add_choices(input_table["upload_translation"], CHOICE_TRANSLATION, form.translation)
 
   dlg:add_label(strings.ui_upload_release .. ":", 1, next_row(), 1, 1)
   input_table["upload_release"] = dlg:add_text_input(upload_state.release or "", 2, row, 3, 1)
@@ -6705,9 +6729,25 @@ function interface_upload()
   input_table["message"] = dlg:add_label(on_macos() and three_empty_lines or "", 1, next_row(), 4, 1)
 
   next_row()
-  upload_state.passed = nil -- a new window: checked again
   input_table["upload_go"] = dlg:add_button(strings.ui_upload_check, upload_go_clicked, 1, row, 1, 1)
   dlg:add_button(strings.ui_back, show_main, 4, row, 1, 1)
+end
+
+-- Everything chosen in the form, kept while it is rebuilt (Choose..., the
+-- summary after Check and back with Edit)
+local function upload_save_form()
+  for _, field in ipairs({ "imdb", "season", "episode", "release", "comment" }) do
+    upload_state[field] = input_table["upload_" .. field]:get_text()
+  end
+  local language = (openSub.conf.languages or {})[input_table["upload_language"]:get_value()]
+  upload_state.form = {
+    file = input_table["upload_file"]:get_value(),
+    path = input_table["upload_path"] and input_table["upload_path"]:get_text() or nil,
+    language = language and language[1],
+    hi = input_table["upload_hi"]:get_value(),
+    foreign = input_table["upload_foreign"]:get_value(),
+    translation = input_table["upload_translation"]:get_value(),
+  }
 end
 
 -- The chosen file: the typed path wins over the list
@@ -6735,9 +6775,8 @@ function upload_choose_file()
   if not path then
     return
   end
-  for _, field in ipairs({ "imdb", "season", "episode", "release", "comment" }) do
-    upload_state[field] = input_table["upload_" .. field]:get_text()
-  end
+  upload_save_form()
+  upload_state.form.file, upload_state.form.language = 1, nil -- the picked one, its language
   local candidates = upload_state.candidates or {}
   for i = #candidates, 1, -1 do
     if candidates[i].path == path then
@@ -6759,11 +6798,6 @@ function upload_choose_file()
 end
 
 function upload_find_clicked()
-  -- another film: Check again before Upload
-  upload_state.passed = nil
-  if input_table["upload_go"] then
-    input_table["upload_go"]:set_text(strings.ui_upload_check)
-  end
   local _, name = upload_chosen_file()
   setMessage(loading_tag(strings.ui_upload_checking))
   local text = upload_find_film(input_table["upload_imdb"]:get_text(), name)
@@ -6882,33 +6916,6 @@ local function upload_already_text(duplicate_of, feature_id, language)
   return strings.ui_upload_already
 end
 
--- What the fields come to, to tell whether they changed since Check
-local function upload_signature(fields)
-  local keys = {}
-  for key in pairs(fields) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  local parts = {}
-  for _, key in ipairs(keys) do
-    parts[#parts + 1] = key .. "=" .. tostring(fields[key])
-  end
-  return table.concat(parts, "\n")
-end
-
--- The one button: Check until a Check passed for exactly these fields,
--- then Upload (VLC cannot grey a button out: its text changes instead)
-local function upload_button_shows(passed)
-  if input_table["upload_go"] then
-    input_table["upload_go"]:set_text(passed and strings.ui_upload or strings.ui_upload_check)
-  end
-end
-
-local function upload_reset_check()
-  upload_state.passed = nil
-  upload_button_shows(false)
-end
-
 local function clock_text(seconds)
   seconds = math.floor(seconds)
   return string.format("%d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
@@ -6942,7 +6949,8 @@ local function upload_warnings(fields, data)
   -- the language the text is written in (fastText), against the one chosen
   local read = path and upload_language_from_text(path)
   if read and string.sub(read, 1, 2) ~= string.sub(fields.sublanguageid, 1, 2) then
-    warnings[#warnings + 1] = tr("ui_upload_warn_language", language_name(read), language_name(fields.sublanguageid))
+    warnings[#warnings + 1] = { field = "language",
+      text = tr("ui_upload_warn_language", language_name(read), language_name(fields.sublanguageid)) }
   end
   -- made for this video: its cues should end about where the video does
   local duration = beside_video and select(2, pcall(function()
@@ -6952,16 +6960,16 @@ local function upload_warnings(fields, data)
   local last = last_cue_seconds(data)
   if type(duration) == "number" and duration > 300 and last then
     if last > duration + 60 then
-      warnings[#warnings + 1] = tr("ui_upload_warn_runs_past", clock_text(last), clock_text(duration))
+      warnings[#warnings + 1] = { text = tr("ui_upload_warn_runs_past", clock_text(last), clock_text(duration)) }
     elseif last < duration * 0.5 then
-      warnings[#warnings + 1] = tr("ui_upload_warn_ends_early", clock_text(last), clock_text(duration))
+      warnings[#warnings + 1] = { text = tr("ui_upload_warn_ends_early", clock_text(last), clock_text(duration)) }
     end
   end
   -- an episode: the one the file's name gives
   local season, episode = episode_from_name(name)
   if season and fields.season_number and (season ~= fields.season_number or episode ~= fields.episode_number) then
-    warnings[#warnings + 1] = tr("ui_upload_warn_episode", tostring(season), tostring(episode),
-      tostring(fields.season_number), tostring(fields.episode_number))
+    warnings[#warnings + 1] = { field = "episode", text = tr("ui_upload_warn_episode", tostring(season),
+      tostring(episode), tostring(fields.season_number), tostring(fields.episode_number)) }
   end
   return warnings
 end
@@ -6971,10 +6979,9 @@ local function warning_tag(text)
 end
 
 -- Check: the server's dry run (no file sent) and VLSub's own warnings;
--- passed, the button turns into Upload
+-- passed, the window shows what will be sent, read-only, with Upload
 local function upload_check(fields, data)
   setMessage(loading_tag(strings.ui_upload_checking))
-  upload_reset_check()
   local status, answer = upload_request("POST", "/subtitles/upload/check", fields)
   if status ~= 200 then
     setMessage(error_tag(tr("ui_upload_failed", upload_error_text(status, answer))))
@@ -7006,12 +7013,16 @@ local function upload_check(fields, data)
     local left = type(answer.quota) == "table" and answer.quota.remaining
     text = success_tag(tr("ui_upload_ok_to_upload", tostring(left or "?")))
   end
-  for _, warning in ipairs(upload_warnings(fields, data)) do
-    text = text .. "<br>" .. warning_tag(warning)
+  local warnings = upload_warnings(fields, data)
+  for _, warning in ipairs(warnings) do
+    if not warning.field then -- the others are shown on their row
+      text = text .. "<br>" .. warning_tag(warning.text)
+    end
   end
+  upload_save_form()
+  upload_state.review = { fields = fields, data = data, warnings = warnings, message = text }
+  trigger_menu(5)
   setMessage(text)
-  upload_state.passed = upload_signature(fields)
-  upload_button_shows(true)
 end
 
 -- Register the film that is on IMDb / TMDb but not here; its feature_id
@@ -7030,15 +7041,14 @@ local function upload_register_film()
   return nil, upload_error_text(status, answer)
 end
 
--- Upload: only for fields a Check passed
+-- Upload: only what a Check passed (shown read-only). Returns the
+-- message, and true when uploaded.
 local function upload_send(fields, data)
   setMessage(loading_tag(strings.ui_upload_working))
-  upload_reset_check() -- sent (or refused): the next one is checked again
   if not fields.feature_id and upload_state.new_film then
     local feature_id, failure = upload_register_film()
     if not feature_id then
-      setMessage(error_tag(tr("ui_upload_failed", failure)))
-      return
+      return error_tag(tr("ui_upload_failed", failure))
     end
     upload_state.film = { feature_id = feature_id, title = upload_state.new_film.title, year = upload_state.new_film.year,
                           imdb_id = upload_state.new_film.imdb_id, imdbid = upload_state.new_film.imdbid,
@@ -7052,21 +7062,92 @@ local function upload_send(fields, data)
   if status == 201 then
     -- the subtitle's page on the site, clickable
     local release = page_link(answer.download_url, answer.release_name or fields.subfilename)
-    if answer.subtitle_status == "pending" then
-      setMessage(success_tag(tr("ui_upload_done_review", release)))
-    else
-      setMessage(success_tag(tr("ui_upload_done", release)))
-    end
     vlc.msg.info("[VLSub] Uploaded subtitle " .. tostring(answer.subtitle_id))
+    if answer.subtitle_status == "pending" then
+      return success_tag(tr("ui_upload_done_review", release)), true
+    end
+    return success_tag(tr("ui_upload_done", release)), true
   elseif status == 409 then
-    setMessage(error_tag(upload_already_text(answer.duplicate_of, fields.feature_id, fields.sublanguageid)))
-  else
-    setMessage(error_tag(tr("ui_upload_failed", upload_error_text(status, answer))))
+    return error_tag(upload_already_text(answer.duplicate_of, fields.feature_id, fields.sublanguageid))
   end
+  return error_tag(tr("ui_upload_failed", upload_error_text(status, answer)))
 end
 
--- The Check / Upload button. Changed since the Check (a field, the file):
--- checked again first.
+-- The summary's Upload: sent once; the summary stays, without Upload
+function upload_review_send()
+  local review = upload_state.review
+  if not review or review.done then
+    return
+  end
+  local text, uploaded = upload_send(review.fields, review.data)
+  review.done = uploaded
+  review.message = text
+  trigger_menu(5)
+  setMessage(text)
+end
+
+-- Edit: back to the form, everything as it was; Check again
+function upload_edit()
+  local done = upload_state.review and upload_state.review.done
+  upload_state.review = nil
+  if done then -- uploaded: a new one starts from the same choices
+    upload_state.comment = ""
+  end
+  trigger_menu(5)
+end
+
+local function choice_text(choices, id)
+  local choice = choices[id or 0]
+  return choice and strings[choice[2]] or "-"
+end
+
+-- After a passing Check: what will be sent, as text (VLC cannot make a
+-- field read-only); Upload, Edit, Back
+function interface_upload_review()
+  local review = upload_state.review
+  local fields, form = review.fields, upload_state.form or {}
+  local inline = {}
+  for _, warning in ipairs(review.warnings or {}) do
+    if warning.field then
+      inline[warning.field] = " " .. warning_tag(warning.text)
+    end
+  end
+  local row = 0
+  local function line(label, value)
+    row = row + 1
+    dlg:add_label(label .. ":", 1, row, 1, 1)
+    return dlg:add_label(value, 2, row, 3, 1)
+  end
+  row = row + 1
+  dlg:add_label("<b>" .. strings.ui_upload_review .. "</b>", 1, row, 4, 1)
+  line(strings.ui_upload_file, string.gsub(fields.subfilename, "[<>&]", ""))
+  line(strings.ui_upload_language, language_name(fields.sublanguageid) .. (inline.language or ""))
+  input_table["upload_film"] = line(strings.ui_upload_film, upload_state.film_line or film_text(upload_state.film
+    or upload_state.new_film))
+  if fields.season_number then
+    line(strings.ui_upload_episode, fields.season_number .. " / " .. fields.episode_number .. (inline.episode or ""))
+  end
+  if fields.moviehash then
+    line(strings.ui_upload_video, tr("ui_upload_video_hash", string.gsub(fields.moviefilename or "", "[<>&]", "")))
+  end
+  line(strings.ui_filter_hearing_impaired, choice_text(CHOICE_AUTO, form.hi))
+  line(strings.ui_filter_foreign_parts, choice_text(CHOICE_AUTO, form.foreign))
+  line(strings.ui_upload_translation, choice_text(CHOICE_TRANSLATION, form.translation))
+  line(strings.ui_upload_release, fields.release_name and string.gsub(fields.release_name, "[<>&]", "") or "-")
+  line(strings.ui_upload_comment, fields.author_comments and string.gsub(fields.author_comments, "[<>&]", "") or "-")
+
+  local three_empty_lines = "&nbsp;<br>&nbsp;<br>&nbsp;"
+  row = row + 1
+  input_table["message"] = dlg:add_label(on_macos() and three_empty_lines or "", 1, row, 4, 1)
+  row = row + 1
+  if not review.done then
+    input_table["upload_go"] = dlg:add_button(strings.ui_upload, upload_review_send, 1, row, 1, 1)
+  end
+  dlg:add_button(strings.ui_upload_edit, upload_edit, 2, row, 1, 1)
+  dlg:add_button(strings.ui_back, show_main, 4, row, 1, 1)
+end
+
+-- The form's Check button
 function upload_go_clicked()
   if upload_state.not_enabled then -- known since the window opened
     setMessage(error_tag(strings.ui_upload_not_available))
@@ -7074,15 +7155,10 @@ function upload_go_clicked()
   end
   local fields, problem, data = upload_fields()
   if not fields then
-    upload_reset_check()
     setMessage(error_tag(problem))
     return
   end
-  if upload_state.passed and upload_state.passed == upload_signature(fields) then
-    upload_send(fields, data)
-  else
-    upload_check(fields, data)
-  end
+  upload_check(fields, data)
 end
 
 -- AI credits of the logged-in account (GET /ai/credits), or nil when they

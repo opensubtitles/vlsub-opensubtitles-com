@@ -426,6 +426,7 @@ if UPLOAD and USER and PASS then
     ui():_button("Check$"):_click()
     line("     series S01E02: " .. message():gsub("<[^>]+>", " "))
     check(message():find("Ready"), "series episode not accepted")
+    ui():_button("Edit$"):_click() -- from the summary back to the form
     ui():_at(2, 6, "text_input"):set_text("")
     ui():_at(3, 6, "text_input"):set_text("")
     ui():_at(2, 5, "text_input"):set_text("tt0133093")
@@ -435,9 +436,9 @@ if UPLOAD and USER and PASS then
     ui():_button("Check$"):_click()
     line("     check: " .. message():gsub("<[^>]+>", ""))
     check(message():find("Ready"), "check did not say ready")
-    -- the same button, now Upload (only after a passing Check)
-    check(ui():_at(1, 13, "button"):get_text():find("Upload"), "the button did not turn into Upload")
-    ui():_at(1, 13, "button"):_click()
+    -- the summary after a passing Check: read-only, with Upload
+    check(ui():_button("Edit$"), "no summary after Check")
+    ui():_button("Upload$"):_click()
     line("     upload: " .. message():gsub("<[^>]+>", ""))
     check(message():find("Uploaded"), "upload failed")
   end)

@@ -103,17 +103,16 @@ local function setup(o)
   return env
 end
 
-local function upload_window(env)
-  env.server:reset()
-  for i = #env.sent, 1, -1 do env.sent[i] = nil end
-  trigger_menu(1)
-  env.ui():_button("Upload$"):_click()
+-- The upload form as it is now (after Edit it is built anew)
+local function upload_form(env)
   local d = env.ui()
   -- one button: Check, then (passed) Upload
   local go = d:_at(1, 13, "button")
+  -- Upload: Check, then the summary's Upload (when the Check passed)
   local send = { _click = function()
-    if not go.text:find("Upload$") then go:_click() end -- Check first
-    if go.text:find("Upload$") then go:_click() end
+    go:_click()
+    local ok_, upload = pcall(env.ui()._button, env.ui(), "Upload$")
+    if ok_ then upload:_click() end
   end }
   return {
     go = go, check = go, send = send,
@@ -124,6 +123,20 @@ local function upload_window(env)
     release = d:_at(2, 10, "text_input"), comment = d:_at(2, 11, "text_input"),
     find = d:_button("Find$"),
   }
+end
+
+local function upload_window(env)
+  env.server:reset()
+  for i = #env.sent, 1, -1 do env.sent[i] = nil end
+  trigger_menu(1)
+  env.ui():_button("Upload$"):_click()
+  return upload_form(env)
+end
+
+-- From the summary after Check back to the form
+local function edit(env)
+  env.ui():_button("Edit$"):_click()
+  return upload_form(env)
 end
 
 local function last(env, path)
@@ -836,6 +849,7 @@ describe("upload: finding the film of the playing video", function()
     ok(body.moviehash and #body.moviehash == 16, "hash sent")
     eq(body.moviebytesize, 300000)
     eq(body.moviefilename, VIDEO .. ".mkv")
+    w = edit(env)
     w.path:set_text(env.dir_video .. "/Other.Film.2001.srt")
     w.check:_click()
     body = last(env, "/upload/check").body
@@ -933,7 +947,7 @@ describe("upload: not enabled for VLSub's API key", function()
   end)
 end)
 
-describe("upload: Check before Upload", function()
+describe("upload: Check, then a read-only summary with Upload", function()
   local function uploads(env)
     local n = 0
     for _, s in ipairs(env.sent) do
@@ -942,58 +956,84 @@ describe("upload: Check before Upload", function()
     return n
   end
 
-  it("one button: Check; passed, it turns into Upload; the second click uploads", function()
-    local env = setup()
+  local function texts(d)
+    local out = {}
+    for _, w in ipairs(d.widgets) do
+      if w.kind == "label" then out[#out + 1] = w.text end
+    end
+    return table.concat(out, "\n")
+  end
+
+  it("the form has Check only; passed, the window shows what will be sent, as text", function()
+    local env = setup({ video = true })
     local w = upload_window(env)
     eq(w.go.text, "✔ Check")
+    w.release:set_text("my.release")
+    w.comment:set_text("fixed timing")
+    w.hi:_choose(2) -- Yes
     w.go:_click()
-    has(env.message(), "Ready")
-    eq(w.go.text, "⬆ Upload")
     eq(uploads(env), 0, "nothing sent by Check")
-    w.go:_click()
+    local d = env.ui()
+    has(d.title, "Upload subtitles")
+    for _, widget in ipairs(d.widgets) do
+      ok(widget.kind == "label" or widget.kind == "button", "read-only: " .. widget.kind)
+    end
+    local shown = texts(d)
+    has(shown, "Ready to upload - please look it over:")
+    has(shown, VIDEO .. ".en.srt")
+    has(shown, "English")
+    has(shown, MATRIX_LINK)
+    has(shown, VIDEO .. ".mkv (its hash goes with the subtitle)")
+    has(shown, "my.release")
+    has(shown, "fixed timing")
+    has(shown, "Yes")
+    has(env.message(), "Ready")
+    d:_button("Upload$"):_click()
     eq(uploads(env), 1)
     has(env.message(), "Uploaded")
-    eq(w.go.text, "✔ Check", "the next one is checked again")
+    local after = env.ui()
+    eq(pcall(after._button, after, "Upload$"), false, "no second Upload")
   end)
 
-  it("changed after the Check: checked again, not uploaded", function()
+  it("Edit: back to the form with everything as chosen; Check again", function()
     local env = setup()
     local w = upload_window(env)
+    w.release:set_text("my.release")
+    w.comment:set_text("fixed timing")
+    w.language:_choose_text("^Czech$")
+    w.hi:_choose(3) -- No
+    w.translation:_choose_text("By AI")
     w.go:_click()
-    w.release:set_text("Another.Release")
+    w = edit(env)
+    eq(w.release:get_text(), "my.release")
+    eq(w.comment:get_text(), "fixed timing")
+    eq(w.language.values[1].text, "Czech")
+    eq(w.hi.values[1].text, "No")
+    eq(w.translation.values[1].text, "By AI")
+    eq(w.go.text, "✔ Check")
     w.go:_click()
-    eq(uploads(env), 0)
     eq(#env.server:seen("POST " .. API .. "/subtitles/upload/check"), 2)
-    eq(w.go.text, "⬆ Upload")
+    local body = last(env, "/upload/check").body
+    eq({ body.sublanguageid, body.hearing_impaired, body.automatic_translation }, { "cs", false, true })
   end)
 
-  it("Check refused (already on the site): stays Check", function()
+  it("Check refused (already on the site): the form stays, no Upload", function()
     local env = setup({ check = "upload_check_known" })
     local w = upload_window(env)
     w.go:_click()
     has(env.message(), "already on OpenSubtitles")
-    eq(w.go.text, "✔ Check")
-    w.go:_click()
-    eq(uploads(env), 0)
+    eq(env.ui():_at(1, 13, "button").text, "✔ Check")
+    eq(pcall(env.ui()._button, env.ui(), "Upload$"), false)
   end)
 
-  it("Find another film: Check again", function()
-    local env = setup()
-    local w = upload_window(env)
-    w.go:_click()
-    eq(w.go.text, "⬆ Upload")
-    w.find:_click()
-    eq(w.go.text, "✔ Check")
-  end)
-
-  it("warns when the text reads as another language (fastText); Upload still possible", function()
+  it("a warning about the language is shown on its row; Upload still possible", function()
     local env = setup({ fasttext = "fasttext_czech" })
     local w = upload_window(env)
     w.language:_choose_text("^English$")
     w.go:_click()
-    has(env.message(), "Ready")
-    has(env.message(), "Check:</span> the text reads as Czech, but Language is English.")
-    eq(w.go.text, "⬆ Upload")
+    has(texts(env.ui()), "English <span style='color:#d48a00;font-weight:bold;'> Note:</span> "
+      .. "the text reads as Czech, but Language is English.")
+    ok(env.ui():_button("Upload$"), "Upload")
   end)
 
   it("warns when the cues run past the end of the video (10 min here) or end at its start", function()
