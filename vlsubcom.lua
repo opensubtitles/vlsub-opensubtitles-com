@@ -639,6 +639,8 @@ local strings = {
   ui_feedback_need_comment = "Describe the problem in the comment.",
   ui_feedback_need_subtitle = "Choose a subtitle first: a search result, or a subtitle file.",
   ui_feedback_need_path = "Enter the path of a subtitle file.",
+  ui_choose_file = "Choose...",
+  ui_choose_file_prompt = "Choose a subtitle file",
   ui_feedback_playing = "Playing now: %s",
   ui_feedback_unknown_file = "This file is not on OpenSubtitles, or it was changed after the download. Rate it from the search results.",
   ui_feedback_ambiguous = "This file matches several subtitles. Rate it from the search results.",
@@ -5748,6 +5750,98 @@ local UPLOAD_EXTENSIONS = { srt = true, sub = true, ass = true, ssa = true, vtt 
 -- the request body must stay under about 500 kB; base64 adds a third
 local UPLOAD_MAX_BYTES = 350000
 
+-- The system's own file picker (VLC's extension windows have none): a
+-- separate program, its answer read back. macOS: AppleScript; Windows:
+-- PowerShell's open-file dialog; Linux: zenity or kdialog, if installed.
+-- VLSub's window waits while it is open; VLC itself does not.
+local file_picker = nil -- "mac" | "win" | "zenity" | "kdialog" | false
+
+local function shell_quote(text) -- one argument for sh
+  return "'" .. string.gsub(text, "'", "'\\''") .. "'"
+end
+
+local function find_file_picker()
+  if file_picker ~= nil then
+    return file_picker
+  end
+  file_picker = false
+  if openSub.conf.os == "win" then
+    file_picker = "win"
+  elseif string.find(vlc.config.userdatadir() or "", "/Library/Application Support/", 1, true) then
+    file_picker = "mac"
+  else
+    for _, program in ipairs({ "zenity", "kdialog" }) do
+      local ok, handle = pcall(io.popen, "command -v " .. program .. " 2>/dev/null")
+      local found = ok and handle and handle:read("*a")
+      if ok and handle then
+        handle:close()
+      end
+      if found and found ~= "" then
+        file_picker = program
+        break
+      end
+    end
+  end
+  return file_picker
+end
+
+-- A file chosen in the system's picker, starting in `folder`; nil when
+-- cancelled or no picker can be started
+local function pick_file(folder)
+  local picker = find_file_picker()
+  if not picker then
+    return nil
+  end
+  folder = folder and folder ~= "" and folder or nil
+  local prompt = strings.ui_choose_file_prompt
+  local patterns = {}
+  for extension in pairs(UPLOAD_EXTENSIONS) do
+    patterns[#patterns + 1] = "*." .. extension
+  end
+  table.sort(patterns)
+  local command
+  if picker == "mac" then
+    -- a folder that does not exist: the picker's own start; -128: cancelled
+    command = "osascript -e 'on run argv' -e 'activate' -e 'try' "
+      .. "-e 'set chosen to choose file with prompt (item 1 of argv) default location ((POSIX file (item 2 of argv)) as alias)' "
+      .. "-e 'on error number n' -e 'if n is -128 then return \"\"' "
+      .. "-e 'set chosen to choose file with prompt (item 1 of argv)' -e 'end try' "
+      .. "-e 'return POSIX path of chosen' -e 'end run' "
+      .. shell_quote(prompt) .. " " .. shell_quote(folder or (os.getenv("HOME") or "/")) .. " 2>/dev/null"
+  elseif picker == "win" then
+    -- PowerShell single quotes: '' for '; cmd.exe: no " or % inside
+    local function ps(text)
+      return "'" .. string.gsub(string.gsub(text, "'", "''"), "[\"%%]", "") .. "'"
+    end
+    local start = folder and not string.find(folder, "[\128-\255]") and ps(folder) or "''"
+    command = 'powershell -NoProfile -STA -WindowStyle Hidden -Command "'
+      .. "Add-Type -AssemblyName System.Windows.Forms; "
+      .. "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+      .. "$d.Title = " .. ps(prompt) .. "; $d.InitialDirectory = " .. start .. "; "
+      .. "$d.Filter = " .. ps("Subtitles|" .. table.concat(patterns, ";") .. "|*.*|*.*") .. "; "
+      .. "$f = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}; "
+      .. "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+      .. "if ($d.ShowDialog($f) -eq 'OK') { $d.FileName }\""
+  elseif picker == "zenity" then
+    command = "zenity --file-selection --title=" .. shell_quote(prompt)
+      .. (folder and " --filename=" .. shell_quote(folder) or "")
+      .. " --file-filter=" .. shell_quote(prompt .. " | " .. table.concat(patterns, " "))
+      .. " --file-filter='* | *' 2>/dev/null"
+  else
+    command = "kdialog --title " .. shell_quote(prompt) .. " --getopenfilename "
+      .. shell_quote(folder or ".") .. " " .. shell_quote(table.concat(patterns, " ")) .. " 2>/dev/null"
+  end
+  dbg("File picker: " .. picker)
+  local ok, handle = pcall(io.popen, command)
+  if not ok or not handle then
+    return nil
+  end
+  local answer = handle:read("*a") or ""
+  handle:close()
+  answer = string.match(answer, "^%s*(.-)%s*$")
+  return answer ~= "" and answer or nil
+end
+
 local upload_state = {}
 
 local function upload_basename(path)
@@ -6532,7 +6626,12 @@ function interface_upload()
   input_table["upload_file"]:add_value(#candidates == 0 and strings.ui_upload_no_files or strings.ui_none, 0)
 
   dlg:add_label(strings.ui_upload_other_path .. ":", 1, next_row(), 1, 1)
-  input_table["upload_path"] = dlg:add_text_input("", 2, row, 3, 1)
+  if find_file_picker() then
+    input_table["upload_path"] = dlg:add_text_input("", 2, row, 2, 1)
+    dlg:add_button(strings.ui_choose_file, upload_choose_file, 4, row, 1, 1)
+  else
+    input_table["upload_path"] = dlg:add_text_input("", 2, row, 3, 1)
+  end
 
   dlg:add_label(strings.ui_upload_language .. ":", 1, next_row(), 1, 1)
   input_table["upload_language"] = dlg:add_dropdown(2, row, 2, 1)
@@ -6576,7 +6675,7 @@ function interface_upload()
   input_table["upload_release"] = dlg:add_text_input(upload_state.release or "", 2, row, 3, 1)
 
   dlg:add_label(strings.ui_upload_comment .. ":", 1, next_row(), 1, 1)
-  input_table["upload_comment"] = dlg:add_text_input("", 2, row, 3, 1)
+  input_table["upload_comment"] = dlg:add_text_input(upload_state.comment or "", 2, row, 3, 1)
 
   -- macOS does not grow a window for a longer message: keep three lines
   local three_empty_lines = "&nbsp;<br>&nbsp;<br>&nbsp;"
@@ -6598,9 +6697,41 @@ local function upload_chosen_file()
   local id = input_table["upload_file"] and input_table["upload_file"]:get_value() or 0
   local candidate = (upload_state.candidates or {})[id]
   if candidate then
-    return candidate.path, candidate.name, true
+    return candidate.path, candidate.name, not candidate.picked
   end
   return nil
+end
+
+-- "Choose...": the picked file becomes the first in the File list (any
+-- file: sent without the video's hash, like a typed path); its language
+-- and episode are read again; what was typed stays
+function upload_choose_file()
+  local typed = trim(input_table["upload_path"]:get_text() or "")
+  local folder = string.match(typed, "^(.*[/\\])") or openSub.file.dir
+  local path = pick_file(folder)
+  if not path then
+    return
+  end
+  for _, field in ipairs({ "imdb", "season", "episode", "release", "comment" }) do
+    upload_state[field] = input_table["upload_" .. field]:get_text()
+  end
+  local candidates = upload_state.candidates or {}
+  for i = #candidates, 1, -1 do
+    if candidates[i].path == path then
+      table.remove(candidates, i)
+    end
+  end
+  local chosen = { name = upload_basename(path), path = path, picked = true }
+  table.insert(candidates, 1, chosen)
+  upload_state.candidates = candidates
+  upload_state.language = upload_detect_language(chosen)
+  if trim(upload_state.season or "") == "" then
+    local season, episode = episode_from_name(chosen.name)
+    if season and episode then
+      upload_state.season, upload_state.episode = tostring(season), tostring(episode)
+    end
+  end
+  trigger_menu(5)
 end
 
 function upload_find_clicked()
@@ -7451,7 +7582,12 @@ function interface_feedback()
   dlg:add_label(strings.ui_feedback_file .. ":", 1, 2, 1, 1)
   local first = upload_candidates()[1]
   local shown = Feedback.path_shown or not Feedback.target and first and first.path or ""
-  input_table["fb_path"] = dlg:add_text_input(shown, 2, 2, 2, 1)
+  if find_file_picker() then
+    input_table["fb_path"] = dlg:add_text_input(shown, 2, 2, 1, 1)
+    dlg:add_button(strings.ui_choose_file, feedback_choose_file, 3, 2, 1, 1)
+  else
+    input_table["fb_path"] = dlg:add_text_input(shown, 2, 2, 2, 1)
+  end
   dlg:add_button(strings.ui_feedback_use_file, feedback_use_file, 4, 2, 1, 1)
 
   dlg:add_label(strings.ui_feedback_your_rating .. ":", 1, 3, 1, 1)
@@ -7497,6 +7633,17 @@ end
 
 -- "Use this file": the subtitle file named by its MD5 (works for a file as
 -- it was uploaded; a downloaded one is changed by the download)
+-- "Choose...": the picked file goes into the field and is used at once
+function feedback_choose_file()
+  local current = trim(input_table["fb_path"]:get_text() or "")
+  local folder = string.match(current, "^(.*[/\\])") or openSub.file.dir
+  local path = pick_file(folder)
+  if path then
+    input_table["fb_path"]:set_text(path)
+    feedback_use_file()
+  end
+end
+
 function feedback_use_file()
   local path = trim(input_table["fb_path"]:get_text() or "")
   if path == "" then

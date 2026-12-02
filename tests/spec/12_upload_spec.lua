@@ -95,7 +95,10 @@ local function setup(o)
   -- the language of a subtitle's text (production's fastText service)
   route("POST " .. API .. "/utilities/fasttext/language/detect", o.fasttext or "fasttext_unsure")
   if o.video then H.video(dir, VIDEO .. ".mkv", 300000) end
-  local env = H.launch({ server = server, media = "file://" .. dir .. "/" .. VIDEO .. ".mkv", config = o.config })
+  -- the system's file picker: none, unless a test gives one (o.popen)
+  local popen = o.popen or function(cmd) if cmd:find("^command %-v") then return "" end end
+  local env = H.launch({ server = server, media = "file://" .. dir .. "/" .. VIDEO .. ".mkv", config = o.config,
+                         popen = popen, macos = o.macos })
   env.sent, env.dir_video = sent, dir
   return env
 end
@@ -836,5 +839,60 @@ describe("upload: never by itself", function()
     upload_window(env)
     eq(last(env, "/features/stub"), nil)
     eq(last(env, "/subtitles/upload"), nil)
+  end)
+end)
+
+-- VLC's extension windows have no file picker; the system's is started
+-- (macOS: osascript, Windows: PowerShell, Linux: zenity / kdialog).
+describe("upload: Choose... (the system's file picker)", function()
+  local function with_zenity(state)
+    return function(cmd)
+      state.commands[#state.commands + 1] = cmd
+      if cmd:find("^command %-v zenity") then return "/usr/bin/zenity\n" end
+      if cmd:find("^command %-v") then return "" end
+      if cmd:find("^zenity ") then return state.answer end
+    end
+  end
+
+  it("the picked file goes first in the File list, its language read, typed fields kept", function()
+    local state = { commands = {}, answer = "" }
+    local env = setup({ video = true, popen = with_zenity(state) })
+    local other = H.tmpdir() .. "/Another.Release.cs.srt"
+    H.write_file(other, SRT)
+    local w = upload_window(env)
+    eq(w.dialog:_at(4, 2, "button").text, "Choose...")
+    w.release:set_text("my.release")
+    w.comment:set_text("fixed timing")
+    state.answer = other .. "\n"
+    w.dialog:_at(4, 2, "button"):_click()
+    local zenity = state.commands[#state.commands]
+    has(zenity, "--filename='" .. env.dir_video .. "/'", "starts in the video's folder")
+    has(zenity, "*.srt")
+    w = { dialog = env.ui() }
+    local d = w.dialog
+    eq(d:_at(2, 1, "dropdown").values[1].text, "Another.Release.cs.srt")
+    eq(d:_at(2, 3, "dropdown").values[1].text, "Czech")
+    eq(d:_at(2, 10, "text_input"):get_text(), "my.release")
+    eq(d:_at(2, 11, "text_input"):get_text(), "fixed timing")
+    d:_button("Check$"):_click()
+    local body = last(env, "/upload/check").body
+    eq(body.subfilename, "Another.Release.cs.srt")
+    eq(body.moviehash, nil, "a picked file is not tied to the video")
+  end)
+
+  it("cancelled: nothing changes", function()
+    local state = { commands = {}, answer = "" }
+    local env = setup({ popen = with_zenity(state) })
+    local w = upload_window(env)
+    local before = w.file.values[1].text
+    w.dialog:_at(4, 2, "button"):_click()
+    eq(env.ui():_at(2, 1, "dropdown").values[1].text, before)
+  end)
+
+  it("no picker on the system: no button, the path field as before", function()
+    local env = setup()
+    local w = upload_window(env)
+    eq(w.dialog:_at(4, 2, "button"), nil)
+    ok(w.path, "the path field")
   end)
 end)

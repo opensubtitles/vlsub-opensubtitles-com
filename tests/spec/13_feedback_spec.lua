@@ -17,7 +17,9 @@ local function launch(o)
   o = o or {}
   local dir = H.tmpdir()
   local media = "file://" .. H.video(dir, "Big.Buck.Bunny.2008.mkv", 200000)
-  local env = H.launch({ media = media, login = o.login, config = o.config })
+  -- the system's file picker: none, unless a test gives one (o.popen)
+  local popen = o.popen or function(cmd) if cmd:find("^command %-v") then return "" end end
+  local env = H.launch({ media = media, login = o.login, config = o.config, popen = popen, macos = o.macos })
   local sent = {}
   env.sent, env.dir_video = sent, dir
   local function route(key, fixture)
@@ -489,5 +491,65 @@ describe("feedback: reporting a problem", function()
     local w = rate_window(other)
     eq(#w.reason.values, 17)
     eq(w.reason.values[17].text, "Other")
+  end)
+end)
+
+-- VLC's extension windows have no file picker; the system's is started.
+describe("feedback: Choose... (the system's file picker)", function()
+  local function picker(state, program)
+    return function(cmd)
+      state.commands[#state.commands + 1] = cmd
+      if program and cmd:find("^command %-v " .. program) then return "/usr/bin/" .. program .. "\n" end
+      if cmd:find("^command %-v") then return "" end
+      if cmd:find("^zenity ") or cmd:find("^kdialog ") or cmd:find("^osascript ") then return state.answer end
+    end
+  end
+
+  it("Linux (zenity): opens in the video's folder; the picked file is used at once", function()
+    local state = { commands = {}, answer = "" }
+    local env = launch({ popen = picker(state, "zenity") })
+    local path = env.dir_video .. "/mine.srt"
+    H.write_file(path, "1\n00:00:01,000 --> 00:00:02,000\nThere is no spoon.\n")
+    local w = rate_window(env)
+    local choose = env.ui():_at(3, 2, "button")
+    eq(choose.text, "Choose...")
+    state.answer = path .. "\n"
+    choose:_click()
+    has(state.commands[#state.commands], "--filename='" .. env.dir_video .. "/'")
+    eq(w.path:get_text(), path)
+    eq(w.target.text, "File mine.srt")
+    w.thank:_click()
+    local md5 = H.real_popen('md5sum "' .. path .. '"'):read("*l"):match("^%x+")
+    eq(last(env, "PUT " .. API .. "/subtitles/thanks").body.subtitle, { md5 = md5 })
+  end)
+
+  it("cancelled: nothing changes", function()
+    local state = { commands = {}, answer = "" }
+    local env = launch({ popen = picker(state, "kdialog") })
+    local w = rate_window(env)
+    local before = w.target.text
+    env.ui():_at(3, 2, "button"):_click()
+    has(state.commands[#state.commands], "kdialog ")
+    eq(w.target.text, before)
+    eq(env.message(), "")
+  end)
+
+  it("macOS: osascript's choose file, the folder passed as an argument (quotes kept whole)", function()
+    local state = { commands = {}, answer = "" }
+    local env = launch({ popen = picker(state), macos = true })
+    local w = rate_window(env)
+    w.path:set_text("/Users/me/it's here/old.srt")
+    env.ui():_at(3, 2, "button"):_click()
+    local cmd = state.commands[#state.commands]
+    has(cmd, "osascript ")
+    has(cmd, "choose file with prompt (item 1 of argv) default location ((POSIX file (item 2 of argv)) as alias)")
+    has(cmd, "'return POSIX path of chosen' -e 'end run' 'Choose a subtitle file' '/Users/me/it'\\''s here/'")
+  end)
+
+  it("no picker: no button; Use this file as before", function()
+    local env = launch()
+    rate_window(env)
+    eq(env.ui():_at(3, 2, "button"), nil)
+    ok(env.ui():_at(4, 2, "button"), "Use this file")
   end)
 end)

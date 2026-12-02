@@ -93,6 +93,8 @@
   "ui_checking_connectivity":"Checking connectivity...",
   "ui_checking_dkjson_compatibility":"Checking dkjson compatibility...",
   "ui_checking_login_status":"Checking login status",
+  "ui_choose_file":"Choose...",
+  "ui_choose_file_prompt":"Choose a subtitle file",
   "ui_choose_up_to_3_preferred_subtitle_languages":"Choose up to 3 preferred subtitle languages",
   "ui_click_continue_offline_to_proceed":"Click 'Continue Offline' to proceed",
   "ui_click_continue_offline_to_proceed_with_limited":"Click 'Continue Offline' to proceed with limited functionality",
