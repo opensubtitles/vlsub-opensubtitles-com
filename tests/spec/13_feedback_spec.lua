@@ -126,6 +126,42 @@ describe("feedback: asked after watching", function()
     eq(question(env), nil, "and not again")
   end)
 
+  it("the saved token refused (401, e.g. expired): logs in again and sends once more", function()
+    local env
+    local function needs_token(fixture)
+      return function(req)
+        if req.headers["authorization"] ~= "Bearer " .. env.server.token then
+          return api.response(401, { message = "You cannot consume this service", status = 401 })
+        end
+        return api.fixture(fixture)
+      end
+    end
+    env = launch({ routes = { ["PUT /subtitles/rating"] = needs_token("rating_saved") } })
+    download(env)
+    watched(env, 0.9)
+    env.server.token = "rotated-server-side"
+    local logins = #env.server:seen("POST " .. API .. "/login")
+    local q = question(env)
+    q.rating:_choose_text("Excellent")
+    q.send:_click()
+    eq(#env.server:seen("POST " .. API .. "/login"), logins + 1, "one new login")
+    eq(calls(env, "PUT " .. API .. "/subtitles/rating"), 2, "refused + sent again")
+    has(env.message(), "Thank you! Your rating is saved.")
+  end)
+
+  it("refused again after a new login: says so, no loop", function()
+    local env = launch({ routes = { ["PUT /subtitles/rating"] = function()
+      return api.response(401, { message = "Unauthorized", status = 401 })
+    end } })
+    download(env)
+    watched(env, 0.9)
+    local q = question(env)
+    q.rating:_choose_text("Excellent")
+    q.send:_click()
+    eq(calls(env, "PUT " .. API .. "/subtitles/rating"), 2)
+    has(env.message(), "Log in to rate")
+  end)
+
   it("not watched far enough: no question", function()
     local env = launch()
     download(env)

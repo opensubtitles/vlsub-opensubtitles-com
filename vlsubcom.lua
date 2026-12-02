@@ -6103,7 +6103,7 @@ end
 
 -- One request to the upload API. Returns the HTTP status (or nil) and the
 -- decoded answer (a table, possibly empty).
-local function upload_request(method, path, body, timeout)
+local function upload_request(method, path, body, timeout, is_retry)
   local client = Curl.new()
   client:add_header("Api-Key", api_key())
   local auth_header = openSub.getAuthHeader()
@@ -6127,6 +6127,12 @@ local function upload_request(method, path, body, timeout)
   end
   if not res then
     return nil, {}
+  end
+  -- the token was refused (expired, or from another API server): log in
+  -- again and send once more - a refused request was not carried out
+  if res.status == 401 and auth_header and not is_retry and openSub.refreshSession() then
+    dbg("Token refused (401): logged in again, sending once more")
+    return upload_request(method, path, body, timeout, true)
   end
   local ok, answer = decode_object(res.body or "")
   return res.status, ok and answer or {}
