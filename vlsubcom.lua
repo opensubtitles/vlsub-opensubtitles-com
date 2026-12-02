@@ -614,6 +614,7 @@ local strings = {
   ui_feedback_not_now = "Not now",
   ui_feedback_subtitle = "Subtitle",
   ui_feedback_none = "None chosen: select a search result, or enter a subtitle file below.",
+  ui_feedback_none_choose = "None chosen: select a search result, or choose a file.",
   ui_feedback_file = "Or a file",
   ui_feedback_use_file = "Use this file",
   ui_feedback_from_file = "File %s",
@@ -642,7 +643,7 @@ local strings = {
   ui_feedback_need_path = "Enter the path of a subtitle file.",
   ui_choose_file = "Choose...",
   ui_choose_file_prompt = "Choose a subtitle file",
-  ui_feedback_playing = "Playing now: %s",
+  ui_feedback_playing = "Playing now (%s):",
   ui_feedback_unknown_file = "This file is not on OpenSubtitles, or it was changed after the download. Rate it from the search results.",
   ui_feedback_ambiguous = "This file matches several subtitles. Rate it from the search results.",
   ui_feedback_login_first = "Log in to rate: enter username and password in Config, then Save.",
@@ -876,6 +877,9 @@ local function wrap_text(text, limit)
     out[#out + 1] = piece
     if piece == " " then last_space = #out end
     width = width + columns
+    if string.lower(piece) == "<br>" then -- a line break already there
+      width, last_space = 0, nil
+    end
     position = position + #piece
   end
   return table.concat(out)
@@ -7769,10 +7773,20 @@ function Feedback.reason_list()
   return list
 end
 
+-- The subtitle line: wrapped, and always two lines on macOS - a label
+-- neither widens the window nor grows when its text changes
 function Feedback.target_text()
+  local text = wrap_text(Feedback.target_line(), 56)
+  if on_macos() and not string.find(text, "<br>", 1, true) then
+    text = text .. "<br>&nbsp;"
+  end
+  return text
+end
+
+function Feedback.target_line()
   local target = Feedback.target
   if not target then
-    return strings.ui_feedback_none
+    return find_file_picker() and strings.ui_feedback_none_choose or strings.ui_feedback_none
   end
   local text = tostring(target.release or target.title or "?")
   if target.title and target.release and target.title ~= target.release then
@@ -7780,7 +7794,7 @@ function Feedback.target_text()
   end
   text = page_link(target.url, text) -- the subtitle's page, to check it online
   if target.track then -- what VLC shows: say so, and which track
-    text = tr("ui_feedback_playing", text .. " (" .. target.track .. ")")
+    text = tr("ui_feedback_playing", target.track) .. "<br>" .. text
   end
   return text
 end

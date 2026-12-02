@@ -338,7 +338,7 @@ describe("feedback: the Rate window", function()
     local env = launch()
     H.write_file(env.dir_video .. "/Big.Buck.Bunny.2008.cs.srt", "1\n00:00:01,000 --> 00:00:02,000\nAhoj\n")
     local w = rate_window(env)
-    eq(w.target.text, "None chosen: select a search result, or enter a subtitle file below.")
+    eq(w.target.text, "None chosen: select a search result, or enter a subtitle<br>file below.")
     eq(w.path:get_text(), env.dir_video .. "/Big.Buck.Bunny.2008.cs.srt")
     w.send:_click()
     has(env.message(), "Choose a subtitle first")
@@ -375,6 +375,19 @@ end)
 -- VLC 3 tells the selected track (spu-es), its name and language, never
 -- its file (measured in VLC 3.0.16); tests/lib/mock_vlc.lua does the same.
 describe("feedback: the subtitle VLC shows", function()
+  it("macOS: the subtitle line is wrapped and always two lines (a label does not grow later)", function()
+    local env = launch({ macos = true })
+    download(env)
+    env.results().selected = {}
+    local text = rate_window(env).target.text
+    has(text, "Playing now (Track 1 - [English]):<br>")
+    env.vlc._item._spu = -1
+    trigger_menu(1)
+    env.results():_select(1)
+    local w = rate_window(env)
+    has(w.target.text, "<br>&nbsp;", "one line padded to two")
+  end)
+
   local SRT = "1\n00:00:01,000 --> 00:00:02,000\n%s\n"
 
   -- a subtitle file next to the video that VLC found by itself
@@ -395,7 +408,7 @@ describe("feedback: the subtitle VLC shows", function()
     download(env)
     env.results().selected = {}
     local w = rate_window(env)
-    eq(w.target.text, "Playing now: " .. linked("Big Buck Bunny (2008) - big_buck_bunny") .. " (Track 2 - [English])")
+    eq(w.target.text, "Playing now (Track 2 - [English]):<br>" .. linked("Big Buck Bunny (2008) - big_buck_bunny"))
     eq(w.path:get_text(), env.dir_video .. "/Big.Buck.Bunny.2008.en.srt", "the file it is")
     w.rating:_choose(5)
     w.send:_click()
@@ -407,11 +420,11 @@ describe("feedback: the subtitle VLC shows", function()
     local env = launch()
     download(env)
     env.results():_select(2)
-    has(rate_window(env).target.text, "Playing now: ")
+    has(rate_window(env).target.text, "Playing now (")
     trigger_menu(1)
     env.vlc._item._spu = -1 -- subtitles off
     env.results():_select(2)
-    lacks(rate_window(env).target.text, "Playing now: ")
+    lacks(rate_window(env).target.text, "Playing now (")
   end)
 
   it("a file VLC found by itself: the one in the track's language, by its MD5", function()
@@ -419,7 +432,7 @@ describe("feedback: the subtitle VLC shows", function()
     beside(env, "Big.Buck.Bunny.2008.en.srt", "Hello there friend")
     local czech = beside(env, "Big.Buck.Bunny.2008.cs.srt", "Ahoj kamarade", true)
     local w = rate_window(env)
-    eq(w.target.text, "Playing now: File Big.Buck.Bunny.2008.cs.srt (Track 2 - [Czech])")
+    eq(w.target.text, "Playing now (Track 2 - [Czech]):<br>File Big.Buck.Bunny.2008.cs.srt")
     eq(w.path:get_text(), czech)
     w.thank:_click()
     eq(last(env, "PUT " .. API .. "/subtitles/thanks").body.subtitle, { md5 = md5(czech) })
@@ -430,7 +443,7 @@ describe("feedback: the subtitle VLC shows", function()
     beside(env, "Big.Buck.Bunny.2008.en.srt", "Hello")
     local plain = beside(env, "Big.Buck.Bunny.2008.srt", "Plain", true)
     local w = rate_window(env)
-    eq(w.target.text, "Playing now: File Big.Buck.Bunny.2008.srt (Track 2)")
+    eq(w.target.text, "Playing now (Track 2):<br>File Big.Buck.Bunny.2008.srt")
     eq(w.path:get_text(), plain)
   end)
 
@@ -440,7 +453,7 @@ describe("feedback: the subtitle VLC shows", function()
     env.vlc._item._tracks[1].language = "Čeština" -- VLC in Czech
     env.vlc._item._info["Stream 1"] = { ["Jazyk"] = "Čeština" }
     local w = rate_window(env)
-    eq(w.target.text, "Playing now: File Big.Buck.Bunny.2008.cs.srt (Track 1 - [Čeština])")
+    eq(w.target.text, "Playing now (Track 1 - [Čeština]):<br>File Big.Buck.Bunny.2008.cs.srt")
     eq(w.path:get_text(), path)
   end)
 
@@ -449,7 +462,7 @@ describe("feedback: the subtitle VLC shows", function()
     local first = beside(env, "Big.Buck.Bunny.2008.a.cs.srt", "Ahoj")
     beside(env, "Big.Buck.Bunny.2008.b.cs.srt", "Nazdar", true)
     local w = rate_window(env)
-    eq(w.target.text, "None chosen: select a search result, or enter a subtitle file below.")
+    eq(w.target.text, "None chosen: select a search result, or enter a subtitle<br>file below.")
     eq(w.path:get_text(), first)
   end)
 
@@ -580,7 +593,7 @@ describe("feedback: Choose... (the system's file picker)", function()
     H.write_file(folder .. "/old.srt", "1\n00:00:01,000 --> 00:00:02,000\nOld\n")
     state.answer = folder .. "/old.srt\n"
     w.choose:_click()
-    eq(w.target.text, "File old.srt")
+    eq(w.target.text, "File old.srt<br>&nbsp;", "macOS: kept two lines")
     state.answer = ""
     w.choose:_click() -- starts where the last file was
     local cmd = state.commands[#state.commands]
