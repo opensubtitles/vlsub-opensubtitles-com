@@ -10378,7 +10378,63 @@ function VLCHttpClient:_make_request_tcp(method, url, data)
 end
 
 -- Main request method - chooses implementation based on protocol
+-- VLSUB_TRACE_HTTP=2 (tools/dev.sh run -vvv): every request and answer in
+-- full in VLC's log, one "[VLSub] >>> " / "[VLSub] <<< " line per line.
+-- Hidden even then: the session token, the password, the API key (all
+-- but its start), and the base64 of an uploaded file (its length only).
+local function trace_hidden(text)
+    text = string.gsub(text, '("token"%s*:%s*")[^"]*"', '%1<hidden>"')
+    text = string.gsub(text, '("password"%s*:%s*")[^"]*"', '%1<hidden>"')
+    text = string.gsub(text, '("subcontent"%s*:%s*")([^"]*)"', function(start, content)
+        return start .. "<" .. #content .. " base64 characters>\""
+    end)
+    return text
+end
+
+local function trace_lines(prefix, text)
+    for line in string.gmatch(tostring(text) .. "\n", "(.-)\r?\n") do
+        vlc.msg.warn("[VLSub] " .. prefix .. line)
+    end
+end
+
+local function trace_headers(prefix, headers)
+    local names = {}
+    for name in pairs(headers or {}) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local value = tostring(headers[name])
+        local lower = string.lower(name)
+        if lower == "authorization" then
+            value = string.gsub(value, "^(%S+%s+).*$", "%1<hidden>")
+        elseif lower == "api-key" then
+            value = string.sub(value, 1, 4) .. "<hidden>"
+        end
+        vlc.msg.warn("[VLSub] " .. prefix .. name .. ": " .. value)
+    end
+end
+
 function VLCHttpClient:_make_request(method, url, data)
+    local answer = self:_send_request(method, url, data)
+    if os.getenv("VLSUB_TRACE_HTTP") == "2" then
+        trace_lines(">>> ", method .. " " .. url)
+        trace_headers(">>> ", self.headers)
+        if data and data ~= "" then
+            trace_lines(">>> ", trace_hidden(data))
+        end
+        if answer then
+            trace_lines("<<< ", "HTTP " .. tostring(answer.status))
+            trace_headers("<<< ", answer.headers)
+            trace_lines("<<< ", trace_hidden(tostring(answer.body or "")))
+        else
+            trace_lines("<<< ", "(no answer)")
+        end
+    end
+    return answer
+end
+
+function VLCHttpClient:_send_request(method, url, data)
     -- Log the full URL for complete visibility
     vlc.msg.warn("[VLSub] " .. method .. " " .. url)
 

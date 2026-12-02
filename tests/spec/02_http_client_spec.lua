@@ -469,3 +469,35 @@ H.describe("developer switch: another API server", function()
     end
   end)
 end)
+
+describe("full trace (VLSUB_TRACE_HTTP=2, tools/dev.sh run -vvv)", function()
+  local function traced(env)
+    local out = {}
+    for _, m in ipairs(env.vlc._log) do
+      if m.msg:find("^%[VLSub%] [<>][<>][<>] ") then out[#out + 1] = m.msg end
+    end
+    return table.concat(out, "\n")
+  end
+
+  it("every request and answer, line by line; token, password and key hidden", function()
+    local env = H.launch({ env = { VLSUB_TRACE_HTTP = "2" }, media = "file:///tmp/Big.Buck.Bunny.2008.mkv" })
+    if env.ui().title:find("Configuration") then trigger_menu(1) end
+    openSub.checkSession()
+    local log = traced(env)
+    H.has(log, "[VLSub] >>> POST http://api.opensubtitles.com/api/v1/login")
+    H.has(log, "[VLSub] >>> Content-Type: application/json")
+    H.has(log, '"password":"<hidden>"')
+    H.has(log, "[VLSub] <<< HTTP 200")
+    H.has(log, '"token":"<hidden>"')
+    H.lacks(log, env.server.token)
+    H.lacks(log, "fake-token-for-tests")
+    H.has(log, "[VLSub] >>> Api-Key: ")
+    H.has(log, "<hidden>")
+  end)
+
+  it("off by default: nothing of the kind", function()
+    local env = H.launch({})
+    openSub.checkSession()
+    H.eq(traced(env), "")
+  end)
+end)
