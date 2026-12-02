@@ -10378,8 +10378,9 @@ function VLCHttpClient:_make_request_tcp(method, url, data)
 end
 
 -- Main request method - chooses implementation based on protocol
--- VLSUB_TRACE_HTTP=2 (tools/dev.sh run -vvv): every request and answer in
--- full in VLC's log, one "[VLSub] >>> " / "[VLSub] <<< " line per line.
+-- VLSUB_TRACE_HTTP=2 (tools/dev.sh run -vv): every request and answer in
+-- full in VLC's log, one "[VLSub] >>> " / "[VLSub] <<< " line per line;
+-- =3 (-vvv): with their headers.
 -- Hidden even then: the session token, the password, the API key (all
 -- but its start), and the base64 of an uploaded file (its length only).
 local function trace_hidden(text)
@@ -10417,15 +10418,20 @@ end
 
 function VLCHttpClient:_make_request(method, url, data)
     local answer = self:_send_request(method, url, data)
-    if os.getenv("VLSUB_TRACE_HTTP") == "2" then
+    local level = tonumber(os.getenv("VLSUB_TRACE_HTTP") or "") or 0
+    if level >= 2 then
         trace_lines(">>> ", method .. " " .. url)
-        trace_headers(">>> ", self.headers)
+        if level >= 3 then
+            trace_headers(">>> ", self.headers)
+        end
         if data and data ~= "" then
             trace_lines(">>> ", trace_hidden(data))
         end
         if answer then
             trace_lines("<<< ", "HTTP " .. tostring(answer.status))
-            trace_headers("<<< ", answer.headers)
+            if level >= 3 then
+                trace_headers("<<< ", answer.headers)
+            end
             trace_lines("<<< ", trace_hidden(tostring(answer.body or "")))
         else
             trace_lines("<<< ", "(no answer)")

@@ -3,12 +3,13 @@
 #
 #   tools/dev.sh link        use this checkout as the installed extension (symlink)
 #   tools/dev.sh install     copy vlsubcom.lua into VLC instead of linking
-#   tools/dev.sh run [-v|-vvv] [--keep-locale] [--first-run] [file]
+#   tools/dev.sh run [-v|-vv|-vvv] [--keep-locale] [--first-run] [file]
 #                            start VLC with a debug log, optionally playing a file;
 #                            -v prints VLSub's log lines here as they happen and
 #                            traces every dialog widget (to find what VLC chokes on).
-#                            -vvv: also every request and answer in full, headers and
-#                            bodies (session token, password, API key hidden).
+#                            -vv: also every request and answer in full (bodies);
+#                            -vvv: with their headers (session token, password,
+#                            API key hidden).
 #                            Stored interface translations are dropped first, so the
 #                            current ones of this branch are fetched (--keep-locale: not).
 #                            --first-run: as on a fresh installation (see reset all)
@@ -153,7 +154,8 @@ case "${1:-help}" in
     while :; do
       case "${1:-}" in
         -v) VERBOSE_RUN=1; shift ;;
-        -vvv) VERBOSE_RUN=1; FULL_TRACE=1; shift ;;
+        -vv) VERBOSE_RUN=1; FULL_TRACE=2; shift ;;
+        -vvv) VERBOSE_RUN=1; FULL_TRACE=3; shift ;;
         --keep-locale) KEEP_LOCALE=1; shift ;;
         --first-run) FIRST_RUN=1; shift ;;
         --dev-api) DEV_API=1; shift ;;
@@ -195,10 +197,11 @@ case "${1:-help}" in
     if [ "$VERBOSE_RUN" = 1 ]; then
       export VLSUB_TRACE_DIALOG=1
       export VLSUB_TRACE_HTTP=1   # shows the raw /download answer (it contains a temporary link)
-      if [ "$FULL_TRACE" = 1 ]; then
-        # every request and answer in full (token, password, API key hidden)
-        export VLSUB_TRACE_HTTP=2
-        echo "Full trace: every request and answer follows (>>> sent, <<< received)."
+      if [ "$FULL_TRACE" != 0 ]; then
+        # every request and answer in full (token, password, API key hidden);
+        # -vvv also their headers
+        export VLSUB_TRACE_HTTP="$FULL_TRACE"
+        echo "Full trace: every request and answer follows (>>> sent, <<< received)$([ "$FULL_TRACE" = 3 ] && echo ", with headers")."
       fi
       echo "Verbose: VLSub lines follow; VLC's own messages (stderr) are shown too."
       # followers left over from earlier runs would print every line again
