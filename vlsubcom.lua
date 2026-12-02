@@ -664,6 +664,11 @@ local strings = {
   ui_upload_already_at = "This subtitle is already on OpenSubtitles: %s - nothing to upload.",
   ui_upload_would_be_rejected = "The upload would be refused: %s",
   ui_upload_would_be_reviewed = "Ready - a moderator will check it before it appears.",
+  ui_upload_warning = "Check",
+  ui_upload_warn_language = "the text reads as %s, but Language is %s.",
+  ui_upload_warn_runs_past = "the subtitles run to %s, past the end of this video (%s): another version or frame rate?",
+  ui_upload_warn_ends_early = "the subtitles end at %s, but this video is %s long: another version?",
+  ui_upload_warn_episode = "the file's name says season %s, episode %s, but %s / %s is entered.",
   ui_upload_done = "Uploaded: %s - thank you!",
   ui_upload_done_review = "Uploaded: %s - it appears once a moderator has checked it. Thank you!",
   ui_upload_failed = "Upload failed: %s",
@@ -6700,8 +6705,8 @@ function interface_upload()
   input_table["message"] = dlg:add_label(on_macos() and three_empty_lines or "", 1, next_row(), 4, 1)
 
   next_row()
-  dlg:add_button(strings.ui_upload_check, upload_check_clicked, 1, row, 1, 1)
-  dlg:add_button(strings.ui_upload, upload_send_clicked, 2, row, 1, 1)
+  upload_state.passed = nil -- a new window: checked again
+  input_table["upload_go"] = dlg:add_button(strings.ui_upload_check, upload_go_clicked, 1, row, 1, 1)
   dlg:add_button(strings.ui_back, show_main, 4, row, 1, 1)
 end
 
@@ -6754,6 +6759,11 @@ function upload_choose_file()
 end
 
 function upload_find_clicked()
+  -- another film: Check again before Upload
+  upload_state.passed = nil
+  if input_table["upload_go"] then
+    input_table["upload_go"]:set_text(strings.ui_upload_check)
+  end
   local _, name = upload_chosen_file()
   setMessage(loading_tag(strings.ui_upload_checking))
   local text = upload_find_film(input_table["upload_imdb"]:get_text(), name)
@@ -6872,17 +6882,99 @@ local function upload_already_text(duplicate_of, feature_id, language)
   return strings.ui_upload_already
 end
 
-function upload_check_clicked()
-  if upload_state.not_enabled then -- known since the window opened
-    setMessage(error_tag(strings.ui_upload_not_available))
-    return
+-- What the fields come to, to tell whether they changed since Check
+local function upload_signature(fields)
+  local keys = {}
+  for key in pairs(fields) do
+    keys[#keys + 1] = key
   end
+  table.sort(keys)
+  local parts = {}
+  for _, key in ipairs(keys) do
+    parts[#parts + 1] = key .. "=" .. tostring(fields[key])
+  end
+  return table.concat(parts, "\n")
+end
+
+-- The one button: Check until a Check passed for exactly these fields,
+-- then Upload (VLC cannot grey a button out: its text changes instead)
+local function upload_button_shows(passed)
+  if input_table["upload_go"] then
+    input_table["upload_go"]:set_text(passed and strings.ui_upload or strings.ui_upload_check)
+  end
+end
+
+local function upload_reset_check()
+  upload_state.passed = nil
+  upload_button_shows(false)
+end
+
+local function clock_text(seconds)
+  seconds = math.floor(seconds)
+  return string.format("%d:%02d:%02d", math.floor(seconds / 3600), math.floor(seconds / 60) % 60, seconds % 60)
+end
+
+-- Where the last cue ends, in seconds (SRT, WebVTT with hours, ASS / SSA)
+local function last_cue_seconds(data)
+  local last = 0
+  for h, m, sec in string.gmatch(data, "%-%->%s*(%d+):(%d%d):(%d%d)") do
+    last = math.max(last, h * 3600 + m * 60 + sec)
+  end
+  for h, m, sec in string.gmatch(data, "Dialogue:%s*[^,]*,%d+:%d%d:%d%d%.%d+,(%d+):(%d%d):(%d%d)") do
+    last = math.max(last, h * 3600 + m * 60 + sec)
+  end
+  return last > 0 and last or nil
+end
+
+local function language_name(code)
+  for _, language in ipairs(openSub.conf.languages or {}) do
+    if language[1] == code then
+      return language[2]
+    end
+  end
+  return code
+end
+
+-- Things to look at before uploading; none of them stops the upload
+local function upload_warnings(fields, data)
+  local path, name, beside_video = upload_chosen_file()
+  local warnings = {}
+  -- the language the text is written in (fastText), against the one chosen
+  local read = path and upload_language_from_text(path)
+  if read and string.sub(read, 1, 2) ~= string.sub(fields.sublanguageid, 1, 2) then
+    warnings[#warnings + 1] = tr("ui_upload_warn_language", language_name(read), language_name(fields.sublanguageid))
+  end
+  -- made for this video: its cues should end about where the video does
+  local duration = beside_video and select(2, pcall(function()
+    local item = vlc.input.item()
+    return item and tonumber(item:duration())
+  end))
+  local last = last_cue_seconds(data)
+  if type(duration) == "number" and duration > 300 and last then
+    if last > duration + 60 then
+      warnings[#warnings + 1] = tr("ui_upload_warn_runs_past", clock_text(last), clock_text(duration))
+    elseif last < duration * 0.5 then
+      warnings[#warnings + 1] = tr("ui_upload_warn_ends_early", clock_text(last), clock_text(duration))
+    end
+  end
+  -- an episode: the one the file's name gives
+  local season, episode = episode_from_name(name)
+  if season and fields.season_number and (season ~= fields.season_number or episode ~= fields.episode_number) then
+    warnings[#warnings + 1] = tr("ui_upload_warn_episode", tostring(season), tostring(episode),
+      tostring(fields.season_number), tostring(fields.episode_number))
+  end
+  return warnings
+end
+
+local function warning_tag(text)
+  return "<span style='color:#d48a00;font-weight:bold;'> " .. strings.ui_upload_warning .. ":</span> " .. text
+end
+
+-- Check: the server's dry run (no file sent) and VLSub's own warnings;
+-- passed, the button turns into Upload
+local function upload_check(fields, data)
   setMessage(loading_tag(strings.ui_upload_checking))
-  local fields, problem = upload_fields()
-  if not fields then
-    setMessage(error_tag(problem))
-    return
-  end
+  upload_reset_check()
   local status, answer = upload_request("POST", "/subtitles/upload/check", fields)
   if status ~= 200 then
     setMessage(error_tag(tr("ui_upload_failed", upload_error_text(status, answer))))
@@ -6902,14 +6994,24 @@ function upload_check_clicked()
   end
   if #reasons == 1 and reasons[1] == "episode_required" then
     setMessage(error_tag(strings.ui_upload_episode_needed))
+    return
   elseif #reasons > 0 then
     setMessage(error_tag(tr("ui_upload_would_be_rejected", table.concat(reasons, ", "))))
-  elseif answer.would_be_flagged then
-    setMessage(success_tag(strings.ui_upload_would_be_reviewed))
+    return
+  end
+  local text
+  if answer.would_be_flagged then
+    text = success_tag(strings.ui_upload_would_be_reviewed)
   else
     local left = type(answer.quota) == "table" and answer.quota.remaining
-    setMessage(success_tag(tr("ui_upload_ok_to_upload", tostring(left or "?"))))
+    text = success_tag(tr("ui_upload_ok_to_upload", tostring(left or "?")))
   end
+  for _, warning in ipairs(upload_warnings(fields, data)) do
+    text = text .. "<br>" .. warning_tag(warning)
+  end
+  setMessage(text)
+  upload_state.passed = upload_signature(fields)
+  upload_button_shows(true)
 end
 
 -- Register the film that is on IMDb / TMDb but not here; its feature_id
@@ -6928,17 +7030,10 @@ local function upload_register_film()
   return nil, upload_error_text(status, answer)
 end
 
-function upload_send_clicked()
-  if upload_state.not_enabled then -- known since the window opened
-    setMessage(error_tag(strings.ui_upload_not_available))
-    return
-  end
+-- Upload: only for fields a Check passed
+local function upload_send(fields, data)
   setMessage(loading_tag(strings.ui_upload_working))
-  local fields, problem, data = upload_fields()
-  if not fields then
-    setMessage(error_tag(problem))
-    return
-  end
+  upload_reset_check() -- sent (or refused): the next one is checked again
   if not fields.feature_id and upload_state.new_film then
     local feature_id, failure = upload_register_film()
     if not feature_id then
@@ -6967,6 +7062,26 @@ function upload_send_clicked()
     setMessage(error_tag(upload_already_text(answer.duplicate_of, fields.feature_id, fields.sublanguageid)))
   else
     setMessage(error_tag(tr("ui_upload_failed", upload_error_text(status, answer))))
+  end
+end
+
+-- The Check / Upload button. Changed since the Check (a field, the file):
+-- checked again first.
+function upload_go_clicked()
+  if upload_state.not_enabled then -- known since the window opened
+    setMessage(error_tag(strings.ui_upload_not_available))
+    return
+  end
+  local fields, problem, data = upload_fields()
+  if not fields then
+    upload_reset_check()
+    setMessage(error_tag(problem))
+    return
+  end
+  if upload_state.passed and upload_state.passed == upload_signature(fields) then
+    upload_send(fields, data)
+  else
+    upload_check(fields, data)
   end
 end
 

@@ -109,13 +109,20 @@ local function upload_window(env)
   trigger_menu(1)
   env.ui():_button("Upload$"):_click()
   local d = env.ui()
+  -- one button: Check, then (passed) Upload
+  local go = d:_at(1, 13, "button")
+  local send = { _click = function()
+    if not go.text:find("Upload$") then go:_click() end -- Check first
+    if go.text:find("Upload$") then go:_click() end
+  end }
   return {
+    go = go, check = go, send = send,
     dialog = d, file = d:_at(2, 1, "dropdown"), path = d:_at(2, 2, "text_input"),
     language = d:_at(2, 3, "dropdown"), film = d:_at(2, 4, "label"), imdb = d:_at(2, 5, "text_input"),
     season = d:_at(2, 6, "text_input"), episode = d:_at(3, 6, "text_input"),
     hi = d:_at(2, 7, "dropdown"), foreign = d:_at(2, 8, "dropdown"), translation = d:_at(2, 9, "dropdown"),
     release = d:_at(2, 10, "text_input"), comment = d:_at(2, 11, "text_input"),
-    check = d:_button("Check$"), send = d:_at(2, 13, "button"), find = d:_button("Find$"),
+    find = d:_button("Find$"),
   }
 end
 
@@ -923,5 +930,91 @@ describe("upload: not enabled for VLSub's API key", function()
     local env = setup()
     upload_window(env)
     lacks(env.message(), "not available yet")
+  end)
+end)
+
+describe("upload: Check before Upload", function()
+  local function uploads(env)
+    local n = 0
+    for _, s in ipairs(env.sent) do
+      if s.key:sub(-#"/subtitles/upload") == "/subtitles/upload" then n = n + 1 end
+    end
+    return n
+  end
+
+  it("one button: Check; passed, it turns into Upload; the second click uploads", function()
+    local env = setup()
+    local w = upload_window(env)
+    eq(w.go.text, "✔ Check")
+    w.go:_click()
+    has(env.message(), "Ready")
+    eq(w.go.text, "⬆ Upload")
+    eq(uploads(env), 0, "nothing sent by Check")
+    w.go:_click()
+    eq(uploads(env), 1)
+    has(env.message(), "Uploaded")
+    eq(w.go.text, "✔ Check", "the next one is checked again")
+  end)
+
+  it("changed after the Check: checked again, not uploaded", function()
+    local env = setup()
+    local w = upload_window(env)
+    w.go:_click()
+    w.release:set_text("Another.Release")
+    w.go:_click()
+    eq(uploads(env), 0)
+    eq(#env.server:seen("POST " .. API .. "/subtitles/upload/check"), 2)
+    eq(w.go.text, "⬆ Upload")
+  end)
+
+  it("Check refused (already on the site): stays Check", function()
+    local env = setup({ check = "upload_check_known" })
+    local w = upload_window(env)
+    w.go:_click()
+    has(env.message(), "already on OpenSubtitles")
+    eq(w.go.text, "✔ Check")
+    w.go:_click()
+    eq(uploads(env), 0)
+  end)
+
+  it("Find another film: Check again", function()
+    local env = setup()
+    local w = upload_window(env)
+    w.go:_click()
+    eq(w.go.text, "⬆ Upload")
+    w.find:_click()
+    eq(w.go.text, "✔ Check")
+  end)
+
+  it("warns when the text reads as another language (fastText); Upload still possible", function()
+    local env = setup({ fasttext = "fasttext_czech" })
+    local w = upload_window(env)
+    w.language:_choose_text("^English$")
+    w.go:_click()
+    has(env.message(), "Ready")
+    has(env.message(), "Check:</span> the text reads as Czech, but Language is English.")
+    eq(w.go.text, "⬆ Upload")
+  end)
+
+  it("warns when the cues run past the end of the video (10 min here) or end at its start", function()
+    local long = "1\r\n00:00:01,000 --> 00:00:04,000\r\nThere is no spoon.\r\n\r\n"
+      .. "2\r\n01:52:10,000 --> 01:52:14,500\r\nThe end, or is it.\r\n\r\n"
+    local env = setup({ video = true, content = long })
+    local w = upload_window(env)
+    w.go:_click()
+    has(env.message(), "the subtitles run to 1:52:14, past the end of this video (0:10:00)")
+    local short = setup({ video = true })
+    w = upload_window(short)
+    w.go:_click()
+    has(short.message(), ", but this video is 0:10:00 long: another version?")
+  end)
+
+  it("a file by path is not measured against the playing video", function()
+    local env = setup({ video = true })
+    local w = upload_window(env)
+    w.file:_choose(0) -- "none": the typed path
+    w.path:set_text(env.dir_video .. "/Other.Film.2001.srt")
+    w.go:_click()
+    lacks(env.message(), "this video")
   end)
 end)

@@ -379,18 +379,18 @@ if FEEDBACK and USER and PASS then
     line("     row: " .. marked.text)
     list:_select(marked.id)
     ui():_button("^Rate$"):_click()
-    line("     status: " .. ui():_at(1, 8, "label"):get_text())
-    ui():_at(3, 4, "button"):_click() -- remove my rating
+    line("     status: " .. ui():_at(1, 9, "label"):get_text())
+    ui():_at(3, 5, "button"):_click() -- remove my rating
     line("     remove: " .. message():gsub("<[^>]+>", ""))
     check(message():find("removed"), "rating not removed")
-    ui():_at(2, 5, "button"):_click() -- thanks
+    ui():_at(2, 6, "button"):_click() -- thanks
     line("     thanks: " .. message():gsub("<[^>]+>", ""))
     check(message():find("Thanks sent"), "thanks not sent")
-    ui():_at(3, 5, "button"):_click() -- take back
+    ui():_at(3, 6, "button"):_click() -- take back
     line("     take back: " .. message():gsub("<[^>]+>", ""))
     check(message():find("taken back"), "thanks not taken back")
-    check(ui():_at(2, 6, "dropdown") ~= nil, "no reasons")
-    ui():_at(4, 10, "button"):_click() -- back
+    check(ui():_at(2, 7, "dropdown") ~= nil, "no reasons")
+    ui():_at(4, 11, "button"):_click() -- back
   end)
 end
 
@@ -435,7 +435,9 @@ if UPLOAD and USER and PASS then
     ui():_button("Check$"):_click()
     line("     check: " .. message():gsub("<[^>]+>", ""))
     check(message():find("Ready"), "check did not say ready")
-    ui():_at(2, 13, "button"):_click()
+    -- the same button, now Upload (only after a passing Check)
+    check(ui():_at(1, 13, "button"):get_text():find("Upload"), "the button did not turn into Upload")
+    ui():_at(1, 13, "button"):_click()
     line("     upload: " .. message():gsub("<[^>]+>", ""))
     check(message():find("Uploaded"), "upload failed")
   end)
