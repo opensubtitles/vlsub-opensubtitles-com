@@ -638,6 +638,8 @@ local strings = {
   ui_feedback_need_problem = "Choose a problem first.",
   ui_feedback_need_comment = "Describe the problem in the comment.",
   ui_feedback_need_subtitle = "Choose a subtitle first: a search result, or a subtitle file.",
+  ui_feedback_need_path = "Enter the path of a subtitle file.",
+  ui_feedback_playing = "Playing now: %s",
   ui_feedback_unknown_file = "This file is not on OpenSubtitles, or it was changed after the download. Rate it from the search results.",
   ui_feedback_ambiguous = "This file matches several subtitles. Rate it from the search results.",
   ui_feedback_login_first = "Log in to rate: enter username and password in Config, then Save.",
@@ -5233,11 +5235,12 @@ openSub.saveAndLoadSubtitle = function(subtitle_content, item)
   subfile:write(subtitle_content)
   subfile:flush()
   subfile:close()
+  feedback_note_file(item, target, #subtitle_content) -- known again when rated
 
   local message
   if openSub.file.hasInput and add_sub(target) then
     dbg("Subtitle loaded successfully into VLC")
-    feedback_note_loaded(item) -- asked about after the film
+    feedback_note_loaded(item, target) -- asked about after the film
     message = strings[({ video = "ui_loaded_with_video", downloads = "ui_loaded_in_downloads",
                          vlsub = "ui_loaded_in_vlsub" })[place]]
   elseif in_downloads then
@@ -6829,6 +6832,7 @@ end
 -- Everything in one table: the main chunk can hold only 200 locals.
 local Feedback = {
   KEEP = 20,           -- subtitles remembered
+  KEEP_FILES = 50,     -- subtitle files saved, remembered by path
   WATCHED = 0.7,       -- share of the film that counts as watched
   MAX_AGE = 3 * 24 * 3600, -- a film not playing any more: asked for up to 3 days
   NOT_NOW_LIMIT = 3,   -- "Not now" this often in a row: asking stops
@@ -6884,6 +6888,9 @@ function Feedback.load()
   if type(data.records) ~= "table" then
     data.records = {}
   end
+  if type(data.files) ~= "table" then
+    data.files = {}
+  end
   data.not_now = tonumber(data.not_now) or 0
   Feedback.data = data
   return data
@@ -6917,7 +6924,7 @@ function Feedback.playing()
 end
 
 -- A subtitle VLSub has just loaded into the playing video
-function feedback_note_loaded(item)
+function feedback_note_loaded(item, path)
   if not item or item.OnDemand or not tonumber(item.SubtitleID) then
     return
   end
@@ -6940,7 +6947,7 @@ function feedback_note_loaded(item)
     subtitle_id = tonumber(item.SubtitleID), file_id = tonumber(item.FileID),
     title = title or item.MovieReleaseName or item.SubFileName,
     release = item.MovieReleaseName or item.SubFileName,
-    url = item.url,
+    url = item.url, path = path,
     uri = uri, duration = duration and duration > 0 and duration or nil,
     loaded_at = os.time(), position = position or 0,
     moviehash = openSub.file.hash ~= "" and openSub.file.hash or nil,
@@ -6950,6 +6957,166 @@ function feedback_note_loaded(item)
     table.remove(records, 1)
   end
   Feedback.save()
+end
+
+-- A subtitle file VLSub has saved: which subtitle it is, by its path and
+-- size. The server cannot tell a downloaded file by its MD5 (the download
+-- is converted), so VLSub keeps this itself.
+function feedback_note_file(item, path, size)
+  if not item or item.OnDemand or not tonumber(item.SubtitleID) or not path then
+    return
+  end
+  local files = Feedback.load().files
+  for i = #files, 1, -1 do
+    if files[i].path == path then
+      table.remove(files, i)
+    end
+  end
+  files[#files + 1] = {
+    path = path, size = size, subtitle_id = tonumber(item.SubtitleID), file_id = tonumber(item.FileID),
+    url = item.url, title = item.FeatureTitle, release = item.MovieReleaseName or item.SubFileName,
+  }
+  while #files > Feedback.KEEP_FILES do
+    table.remove(files, 1)
+  end
+  Feedback.save()
+end
+
+function Feedback.file_size(path)
+  local file = path and io.open(path, "rb")
+  if not file then
+    return nil
+  end
+  local size = file:seek("end")
+  file:close()
+  return size
+end
+
+-- The subtitle a file VLSub saved is, if it is unchanged
+function Feedback.known_file(path)
+  local size = Feedback.file_size(path)
+  local files = Feedback.load().files
+  for i = #files, 1, -1 do
+    local known = files[i]
+    if known.path == path and known.size == size then
+      return known
+    end
+  end
+end
+
+-- The subtitle track VLC shows: { off = true }, or { id, name
+-- ("Track 2 - [English]"), language ("English", from the file name; VLC
+-- gives no file path) }; nil when nothing plays or VLC cannot say
+function Feedback.playing_track()
+  local ok, track = pcall(function()
+    local input = vlc.object.input()
+    local id = input and tonumber(vlc.var.get(input, "spu-es"))
+    if not id then
+      return nil
+    end
+    if id < 0 then
+      return { off = true }
+    end
+    local track = { id = id }
+    local listed, values, texts = pcall(vlc.var.get_list, input, "spu-es")
+    if listed and type(values) == "table" and type(texts) == "table" then
+      for i, value in ipairs(values) do
+        if value == id and type(texts[i]) == "string" then
+          track.name = string.gsub(texts[i], "[<>&]", "")
+        end
+      end
+    end
+    local item = vlc.input.item()
+    local info = item and item:info()
+    local stream = type(info) == "table" and info["Stream " .. id]
+    track.language = type(stream) == "table" and stream.Language or nil
+    if not track.language and track.name then -- VLC in another language
+      track.language = string.match(track.name, "%[([^%]]+)%]$")
+    end
+    return track
+  end)
+  return ok and track or nil
+end
+
+-- The subtitle file behind the track VLC shows, as a rating target: the
+-- one VLSub loaded into this video, else a file next to the video in the
+-- track's language (one VLSub saved is known by its id, any other is
+-- named by its MD5). Several in that language: the one VLSub saved, else
+-- nil and the first of them (for the file field).
+function Feedback.playing_subtitle()
+  local track = Feedback.playing_track()
+  if not track or track.off then
+    return nil
+  end
+  local words = language_words()
+  local wanted = track.language and words[string.lower(track.language)]
+  local function language_of(path)
+    return upload_language_from_name(string.match(path, "([^/\\]+)$") or path)
+  end
+  local function fits(path)
+    local code = language_of(path)
+    if wanted then
+      return code ~= nil and string.sub(code, 1, 2) == string.sub(wanted, 1, 2)
+    end
+    -- VLC names no language: a file whose name has none; one not known
+    -- here (VLC in another language): any
+    return code == nil or track.language ~= nil
+  end
+  local uri = Feedback.playing()
+  local paths, seen = {}, {}
+  local function add(path)
+    if path and not seen[path] and Feedback.file_size(path) and fits(path) then
+      seen[path] = true
+      paths[#paths + 1] = path
+    end
+  end
+  local records = Feedback.load().records
+  for i = #records, 1, -1 do
+    if records[i].uri == uri then
+      add(records[i].path)
+    end
+  end
+  local loaded_here = paths[1]
+  for _, candidate in ipairs(upload_candidates()) do
+    add(candidate.path)
+  end
+  local path = #paths == 1 and paths[1] or loaded_here
+  if not path then
+    local known = {}
+    for _, candidate in ipairs(paths) do
+      if Feedback.known_file(candidate) then
+        known[#known + 1] = candidate
+      end
+    end
+    path = #known == 1 and known[1] or nil
+  end
+  if not path then
+    return nil, paths[1]
+  end
+  local name = string.match(path, "([^/\\]+)$") or path
+  local known = Feedback.known_file(path)
+  local target
+  if known then
+    target = { subtitle_id = known.subtitle_id, title = known.title, release = known.release, url = known.url }
+    for i = #records, 1, -1 do -- the question after watching is about it
+      if records[i].uri == uri and records[i].subtitle_id == known.subtitle_id then
+        target.record, target.title = records[i], records[i].title or target.title
+        break
+      end
+    end
+  else
+    local file = io.open(path, "rb")
+    local data = file and file:read("*a")
+    if file then
+      file:close()
+    end
+    if not data or data == "" then
+      return nil, path
+    end
+    target = { md5 = md5_hex(data), title = tr("ui_feedback_from_file", name), release = tr("ui_feedback_from_file", name) }
+  end
+  target.path, target.track = path, track.name
+  return target, path
 end
 
 -- How far the playing film got, for its subtitle (called on VLC's events
@@ -7181,11 +7348,16 @@ function show_feedback(record)
   if not Feedback.logged_in() then
     return
   end
-  local target
+  -- The subtitle asked about; else the one VLC shows; else the selected
+  -- search result; else the one loaded last
+  local target, path
   if type(record) == "table" and record.subtitle_id then
     target = { subtitle_id = record.subtitle_id, title = record.title, release = record.release, url = record.url,
                record = record }
   else
+    target, path = Feedback.playing_subtitle()
+  end
+  if not target then
     local index = input_table["mainlist"] and has_results() and get_first_sel(input_table["mainlist"]) or 0
     local item = index > 0 and openSub.itemStore[index]
     if item and not item.OnDemand and tonumber(item.SubtitleID) then
@@ -7200,7 +7372,7 @@ function show_feedback(record)
       end
     end
   end
-  Feedback.target, Feedback.mine = target, nil
+  Feedback.target, Feedback.mine, Feedback.path_shown = target, nil, path
   if target and target.subtitle_id then
     Feedback.mine = Feedback.fetch_mine(target.subtitle_id)
   end
@@ -7248,7 +7420,11 @@ function Feedback.target_text()
   if target.title and target.release and target.title ~= target.release then
     text = tostring(target.title) .. " - " .. text
   end
-  return page_link(target.url, text) -- the subtitle's page, to check it online
+  text = page_link(target.url, text) -- the subtitle's page, to check it online
+  if target.track then -- what VLC shows: say so, and which track
+    text = tr("ui_feedback_playing", text .. " (" .. target.track .. ")")
+  end
+  return text
 end
 
 function Feedback.status_text()
@@ -7274,7 +7450,8 @@ function interface_feedback()
 
   dlg:add_label(strings.ui_feedback_file .. ":", 1, 2, 1, 1)
   local first = upload_candidates()[1]
-  input_table["fb_path"] = dlg:add_text_input(not Feedback.target and first and first.path or "", 2, 2, 2, 1)
+  local shown = Feedback.path_shown or not Feedback.target and first and first.path or ""
+  input_table["fb_path"] = dlg:add_text_input(shown, 2, 2, 2, 1)
   dlg:add_button(strings.ui_feedback_use_file, feedback_use_file, 4, 2, 1, 1)
 
   dlg:add_label(strings.ui_feedback_your_rating .. ":", 1, 3, 1, 1)
@@ -7323,7 +7500,7 @@ end
 function feedback_use_file()
   local path = trim(input_table["fb_path"]:get_text() or "")
   if path == "" then
-    setMessage(error_tag(strings.ui_feedback_need_subtitle))
+    setMessage(error_tag(strings.ui_feedback_need_path))
     return
   end
   local file = io.open(path, "rb")
@@ -7336,10 +7513,18 @@ function feedback_use_file()
     return
   end
   local name = string.match(path, "([^/\\]+)$") or path
-  Feedback.target = { md5 = md5_hex(data), title = tr("ui_feedback_from_file", name), release = tr("ui_feedback_from_file", name) }
-  Feedback.mine = nil
+  local known = Feedback.known_file(path) -- saved by VLSub: known by its id
+  if known then
+    Feedback.target = { subtitle_id = known.subtitle_id, title = known.title, release = known.release,
+                        url = known.url }
+    Feedback.mine = Feedback.fetch_mine(known.subtitle_id)
+  else
+    Feedback.target = { md5 = md5_hex(data), title = tr("ui_feedback_from_file", name),
+                        release = tr("ui_feedback_from_file", name) }
+    Feedback.mine = nil
+  end
   input_table["fb_target"]:set_text(Feedback.target_text())
-  input_table["fb_status"]:set_text("")
+  input_table["fb_status"]:set_text(Feedback.status_text())
   setMessage("")
 end
 

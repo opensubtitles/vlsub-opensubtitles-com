@@ -9,6 +9,7 @@ local json = require("dkjson")
 
 local H = { mock = mock, fake_api = fake_api, json = json }
 H.ROOT = here .. "/../.."
+H.mock = mock
 H.SCRIPT = H.ROOT .. "/vlsubcom.lua"
 
 -- ------------------------------------------------------------------ time --

@@ -494,6 +494,7 @@ function M.new(opts)
       if not rawget(vlc, "_item") then error("can't add subtitle: no current input") end
       if type(path) ~= "string" then error("vlc.input.add_subtitle() usage: (path)") end
       vlc._subtitles[#vlc._subtitles + 1] = { path = path, autoselect = autoselect and true or false }
+      M.add_track(rawget(vlc, "_item"), path, autoselect)
       return path
     end,
     add_subtitle_mrl = function(mrl, autoselect)
@@ -510,14 +511,31 @@ function M.new(opts)
     vout = function() return nil end,
     aout = function() return nil end,
   })
+  local item_of = function() return rawget(vlc, "_item") end
   ns("var", {
     get = function(obj, name)
       if obj == nil then error("bad argument #1 to 'get' (vlc object expected)") end
+      if name == "spu-es" and obj == input_object and item_of() then return item_of()._spu end
       return vlc._vars[name]
     end,
     set = function(obj, name, value)
       if obj == nil then error("bad argument #1 to 'set' (vlc object expected)") end
+      if name == "spu-es" and obj == input_object and item_of() then item_of()._spu = value return end
       vlc._vars[name] = value
+    end,
+    -- VLC 3.0.16 (measured): values { -1, 1, 2 }, texts { "Disable",
+    -- "Track 1 - [Czech]", "Track 2" }
+    get_list = function(obj, name)
+      if obj == nil then error("bad argument #1 to 'get_list' (vlc object expected)") end
+      local values, texts = {}, {}
+      if name == "spu-es" and obj == input_object and item_of() then
+        values[1], texts[1] = -1, "Disable"
+        for i, track in ipairs(item_of()._tracks) do
+          values[#values + 1] = track.id
+          texts[#texts + 1] = "Track " .. i .. (track.language and " - [" .. track.language .. "]" or "")
+        end
+      end
+      return values, texts
     end,
     inherit = function(_, name) return vlc._vars[name] end,
   })
@@ -737,14 +755,32 @@ function M.new(opts)
 end
 
 -- Fake media item, as returned by vlc.input.item()
+-- What VLC reads from a subtitle file's name (VLC 3: the last tag before
+-- the extension; no path is ever given back)
+local TRACK_LANGUAGES = { en = "English", eng = "English", cs = "Czech", cze = "Czech", de = "German",
+                          fr = "French", es = "Spanish", sk = "Slovak", ["pt-br"] = "Portuguese (Brazil)" }
+
+-- A subtitle track added to an item (as VLC does for a file next to the
+-- video, or one added with vlc.input.add_subtitle); selected when asked
+function M.add_track(item, path, select)
+  if not item then return end
+  local tag = string.lower(path:match("[%._]([%a%-]+)%.%w+$") or "")
+  local id = #item._tracks + 1 -- stream 0 is the video
+  item._tracks[#item._tracks + 1] = { id = id, path = path, language = TRACK_LANGUAGES[tag] }
+  item._info["Stream " .. id] = { Type = "Subtitle", Codec = "Text subtitles with various tags (subt)",
+                                  Language = TRACK_LANGUAGES[tag] }
+  if select then item._spu = id end
+  return id
+end
+
 function M.item(uri, metas)
-  local it = {}
+  local it = { _tracks = {}, _info = {}, _spu = -1 }
   function it:uri() return uri end
   function it:name() return (uri:match("([^/]+)$")) end
   function it:metas() return metas or {} end
   function it:duration() return 600 end
   function it:is_preparsed() return true end
-  function it:info() return {} end
+  function it:info() return self._info end
   function it:stats() return {} end
   return it
 end

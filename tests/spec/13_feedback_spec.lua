@@ -272,9 +272,10 @@ describe("feedback: the Rate window", function()
     has(env.message(), "Thanks taken back.")
   end)
 
-  it("nothing selected: the subtitle loaded last", function()
+  it("subtitles off, nothing selected: the subtitle loaded last", function()
     local env = launch()
     download(env)
+    env.vlc._item._spu = -1
     env.results().selected = {}
     local w = rate_window(env)
     eq(w.target.text, linked("Big Buck Bunny (2008) - big_buck_bunny"))
@@ -285,6 +286,7 @@ describe("feedback: the Rate window", function()
     download(env)
     local stored = json.decode(H.read_file(env.dir .. "/vlsub_feedback.json"))
     eq(stored.records[1].url, PAGE, "kept with the subtitle loaded")
+    env.vlc._item._spu = -1 -- subtitles off: the selected result is rated
     for _, url in ipairs({ "javascript:alert(1)", "http://example.com/x", "https://x.y/a'b", "" }) do
       openSub.itemStore[1].url = url
       env.results():_select(1)
@@ -328,6 +330,114 @@ describe("feedback: the Rate window", function()
     w.rating:_choose(5)
     w.send:_click()
     has(env.message(), "You cannot rate your own upload")
+  end)
+end)
+
+-- VLC 3 tells the selected track (spu-es), its name and language, never
+-- its file (measured in VLC 3.0.16); tests/lib/mock_vlc.lua does the same.
+describe("feedback: the subtitle VLC shows", function()
+  local SRT = "1\n00:00:01,000 --> 00:00:02,000\n%s\n"
+
+  -- a subtitle file next to the video that VLC found by itself
+  local function beside(env, name, text, selected)
+    local path = env.dir_video .. "/" .. name
+    H.write_file(path, SRT:format(text))
+    H.mock.add_track(env.vlc._item, path, selected)
+    return path
+  end
+
+  local function md5(path)
+    return H.real_popen('md5sum "' .. path .. '"'):read("*l"):match("^%x+")
+  end
+
+  it("the one VLSub loaded: rated by its id, with its page and the track", function()
+    local env = launch()
+    beside(env, "Big.Buck.Bunny.2008.cs.srt", "Ahoj")
+    download(env)
+    env.results().selected = {}
+    local w = rate_window(env)
+    eq(w.target.text, "Playing now: " .. linked("Big Buck Bunny (2008) - big_buck_bunny") .. " (Track 2 - [English])")
+    eq(w.path:get_text(), env.dir_video .. "/Big.Buck.Bunny.2008.en.srt", "the file it is")
+    w.rating:_choose(5)
+    w.send:_click()
+    eq(last(env, "PUT " .. API .. "/subtitles/rating").body.subtitle, { subtitle_id = BUNNY })
+    has(env.message(), "Thank you! Your rating is saved.")
+  end)
+
+  it("before the selected search result", function()
+    local env = launch()
+    download(env)
+    env.results():_select(2)
+    has(rate_window(env).target.text, "Playing now: ")
+    trigger_menu(1)
+    env.vlc._item._spu = -1 -- subtitles off
+    env.results():_select(2)
+    lacks(rate_window(env).target.text, "Playing now: ")
+  end)
+
+  it("a file VLC found by itself: the one in the track's language, by its MD5", function()
+    local env = launch()
+    beside(env, "Big.Buck.Bunny.2008.en.srt", "Hello there friend")
+    local czech = beside(env, "Big.Buck.Bunny.2008.cs.srt", "Ahoj kamarade", true)
+    local w = rate_window(env)
+    eq(w.target.text, "Playing now: File Big.Buck.Bunny.2008.cs.srt (Track 2 - [Czech])")
+    eq(w.path:get_text(), czech)
+    w.thank:_click()
+    eq(last(env, "PUT " .. API .. "/subtitles/thanks").body.subtitle, { md5 = md5(czech) })
+  end)
+
+  it("a track without a language: the file whose name has none", function()
+    local env = launch()
+    beside(env, "Big.Buck.Bunny.2008.en.srt", "Hello")
+    local plain = beside(env, "Big.Buck.Bunny.2008.srt", "Plain", true)
+    local w = rate_window(env)
+    eq(w.target.text, "Playing now: File Big.Buck.Bunny.2008.srt (Track 2)")
+    eq(w.path:get_text(), plain)
+  end)
+
+  it("a language VLC names in its own interface language: any file, if only one", function()
+    local env = launch()
+    local path = beside(env, "Big.Buck.Bunny.2008.cs.srt", "Ahoj", true)
+    env.vlc._item._tracks[1].language = "Čeština" -- VLC in Czech
+    env.vlc._item._info["Stream 1"] = { ["Jazyk"] = "Čeština" }
+    local w = rate_window(env)
+    eq(w.target.text, "Playing now: File Big.Buck.Bunny.2008.cs.srt (Track 1 - [Čeština])")
+    eq(w.path:get_text(), path)
+  end)
+
+  it("two files in that language: not guessed; the first is offered in the file field", function()
+    local env = launch()
+    local first = beside(env, "Big.Buck.Bunny.2008.a.cs.srt", "Ahoj")
+    beside(env, "Big.Buck.Bunny.2008.b.cs.srt", "Nazdar", true)
+    local w = rate_window(env)
+    eq(w.target.text, "None chosen: select a search result, or enter a subtitle file below.")
+    eq(w.path:get_text(), first)
+  end)
+
+  it("a file VLSub saved, given by its path: known by its id, not by MD5", function()
+    local env = launch()
+    download(env)
+    local saved = env.dir_video .. "/Big.Buck.Bunny.2008.en.srt"
+    env.vlc._item._spu = -1
+    env.results().selected = {}
+    local w = rate_window(env)
+    w.path:set_text(saved)
+    w.use_file:_click()
+    eq(w.target.text, linked("Big Buck Bunny - big_buck_bunny"))
+    w.rating:_choose(3)
+    w.send:_click()
+    eq(last(env, "PUT " .. API .. "/subtitles/rating").body.subtitle, { subtitle_id = BUNNY })
+    H.write_file(saved, SRT:format("changed by the user, timing fixed"))
+    w.use_file:_click()
+    eq(w.target.text, "File Big.Buck.Bunny.2008.en.srt", "changed since: by its MD5")
+  end)
+
+  it("Use this file with an empty field asks for a path", function()
+    local env = launch()
+    local w = rate_window(env)
+    w.path:set_text("")
+    w.use_file:_click()
+    has(env.message(), "Enter the path of a subtitle file.")
   end)
 end)
 
