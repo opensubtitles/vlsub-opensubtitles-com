@@ -370,7 +370,6 @@
   "ui_upload_already_at":"This subtitle is already on OpenSubtitles: %s - nothing to upload.",
   "ui_upload_auto":"Automatic",
   "ui_upload_by_ai":"By AI",
-  "ui_upload_by_machine":"By machine translation",
   "ui_upload_by_person":"By a person",
   "ui_upload_cannot_read":"The file cannot be read: %s",
   "ui_upload_check":"✔ Check",

@@ -586,7 +586,6 @@ local strings = {
   ui_upload_auto = "Automatic",
   ui_upload_translation = "Translated",
   ui_upload_by_person = "By a person",
-  ui_upload_by_machine = "By machine translation",
   ui_upload_by_ai = "By AI",
   ui_upload_release = "Release name",
   ui_upload_comment = "Comment",
@@ -6611,8 +6610,9 @@ function show_upload()
 end
 
 local CHOICE_AUTO = { { nil, "ui_upload_auto" }, { true, "int_bool_true" }, { false, "int_bool_false" } }
-local CHOICE_TRANSLATION = {
-  { "person", "ui_upload_by_person" }, { "machine", "ui_upload_by_machine" }, { "ai", "ui_upload_by_ai" } }
+-- (the API also has machine_translated; left out: AI covers what people
+-- mean, and nobody could tell the two apart - asked for by the owner)
+local CHOICE_TRANSLATION = { { "person", "ui_upload_by_person" }, { "ai", "ui_upload_by_ai" } }
 
 local function add_choices(dropdown, choices)
   for id, choice in ipairs(choices) do
@@ -6820,9 +6820,7 @@ local function upload_fields()
     fields.foreign_parts_only = foreign[1]
   end
   local translation = CHOICE_TRANSLATION[input_table["upload_translation"]:get_value()]
-  if translation and translation[1] == "machine" then
-    fields.machine_translated = true
-  elseif translation and translation[1] == "ai" then
+  if translation and translation[1] == "ai" then
     fields.automatic_translation = true
   end
   local release = trim(input_table["upload_release"]:get_text() or "")

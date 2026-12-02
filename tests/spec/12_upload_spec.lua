@@ -219,6 +219,10 @@ describe("upload: the window", function()
     w.language:_choose_text("^Slovak$")
     w.hi:_choose_text("^Yes$")
     w.foreign:_choose_text("^No$")
+    local choices = {}
+    for _, v in ipairs(w.translation.values) do choices[#choices + 1] = v.text end
+    eq(#choices, 2, "person, AI")
+    lacks(table.concat(choices, "|"), "machine")
     w.translation:_choose_text("^By AI$")
     w.check:_click()
     local body = last(env, "/upload/check").body
