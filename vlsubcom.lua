@@ -586,6 +586,7 @@ local strings = {
   ui_upload_auto = "Automatic",
   ui_upload_translation = "Translated",
   ui_upload_by_person = "By a person",
+  ui_upload_not_available = "Uploading from VLSub is not available yet. You can upload on <a href='https://www.opensubtitles.com/upload'>opensubtitles.com</a>.",
   ui_upload_by_ai = "By AI",
   ui_upload_release = "Release name",
   ui_upload_comment = "Comment",
@@ -6135,6 +6136,9 @@ local function upload_request(method, path, body, timeout, is_retry)
     return upload_request(method, path, body, timeout, true)
   end
   local ok, answer = decode_object(res.body or "")
+  if res.status == 403 and ok and answer.error_code == "uploads_not_enabled" then
+    upload_state.not_enabled = true -- VLSub's API key may not upload (yet)
+  end
   return res.status, ok and answer or {}
 end
 
@@ -6142,6 +6146,9 @@ end
 local function upload_error_text(status, answer)
   if answer.error_code == "episode_required" then
     return strings.ui_upload_episode_needed
+  elseif answer.error_code == "uploads_not_enabled" then
+    -- the server's text asks the API consumer (not the user) to write in
+    return strings.ui_upload_not_available
   end
   if type(answer.message) == "string" and answer.message ~= "" then
     return answer.message
@@ -6607,6 +6614,9 @@ function show_upload()
   upload_state.season = season and episode and tostring(season) or ""
   upload_state.episode = season and episode and tostring(episode) or ""
   trigger_menu(5)
+  if upload_state.not_enabled then -- said at once, not after filling it all in
+    setMessage(error_tag(strings.ui_upload_not_available))
+  end
 end
 
 local CHOICE_AUTO = { { nil, "ui_upload_auto" }, { true, "int_bool_true" }, { false, "int_bool_false" } }
@@ -6863,6 +6873,10 @@ local function upload_already_text(duplicate_of, feature_id, language)
 end
 
 function upload_check_clicked()
+  if upload_state.not_enabled then -- known since the window opened
+    setMessage(error_tag(strings.ui_upload_not_available))
+    return
+  end
   setMessage(loading_tag(strings.ui_upload_checking))
   local fields, problem = upload_fields()
   if not fields then
@@ -6915,6 +6929,10 @@ local function upload_register_film()
 end
 
 function upload_send_clicked()
+  if upload_state.not_enabled then -- known since the window opened
+    setMessage(error_tag(strings.ui_upload_not_available))
+    return
+  end
   setMessage(loading_tag(strings.ui_upload_working))
   local fields, problem, data = upload_fields()
   if not fields then

@@ -902,3 +902,26 @@ describe("upload: Choose... (the system's file picker)", function()
     ok(w.path, "the path field")
   end)
 end)
+
+describe("upload: not enabled for VLSub's API key", function()
+  -- recorded from production 2026-12-02: 403 uploads_not_enabled, a text
+  -- meant for the API consumer ("Please contact us ...")
+  it("said in VLSub's words when the window opens, and on Check / Upload", function()
+    local env = setup({ guess = "upload_not_enabled", check = "upload_not_enabled", upload = "upload_not_enabled" })
+    local w = upload_window(env)
+    local SAID = "Uploading from VLSub is not available yet. You can upload on "
+      .. "<a href='https://www.opensubtitles.com/upload'>opensubtitles.com</a>."
+    has(env.message(), SAID)
+    w.check:_click()
+    has(env.message(), SAID)
+    w.send:_click()
+    has(env.message(), SAID)
+    lacks(env.message(), "contact us")
+  end)
+
+  it("a key that may upload: no such message", function()
+    local env = setup()
+    upload_window(env)
+    lacks(env.message(), "not available yet")
+  end)
+end)
