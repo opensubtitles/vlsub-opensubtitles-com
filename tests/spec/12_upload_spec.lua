@@ -983,7 +983,8 @@ describe("upload: Check, then a read-only summary with Upload", function()
     has(shown, VIDEO .. ".en.srt")
     has(shown, "English")
     has(shown, MATRIX_LINK)
-    has(shown, VIDEO .. ".mkv (its hash goes with the subtitle)")
+    has(shown, VIDEO .. ".mkv (its hash goes with") -- wrapped: a label does not widen the window
+    has(shown, "the subtitle)")
     has(shown, "my.release")
     has(shown, "fixed timing")
     has(shown, "Yes")
@@ -1026,14 +1027,24 @@ describe("upload: Check, then a read-only summary with Upload", function()
     eq(pcall(env.ui()._button, env.ui(), "Upload$"), false)
   end)
 
-  it("a warning about the language is shown on its row; Upload still possible", function()
+  it("a note about the language: on a row of its own under it, wrapped; Upload still possible", function()
     local env = setup({ fasttext = "fasttext_czech" })
     local w = upload_window(env)
     w.language:_choose_text("^English$")
     w.go:_click()
-    has(texts(env.ui()), "English <span style='color:#d48a00;font-weight:bold;'> Note:</span> "
+    local d = env.ui()
+    local at, language, below
+    for _, widget in ipairs(d.widgets) do
+      if widget.kind == "label" and widget.text == "Language:" then at = widget.row end
+    end
+    for _, widget in ipairs(d.widgets) do
+      if widget.kind == "label" and widget.col == 2 and widget.row == at then language = widget end
+      if widget.kind == "label" and widget.col == 2 and widget.row == at + 1 then below = widget end
+    end
+    eq(language.text, "English")
+    eq(below.text, "<span style='color:#d48a00;font-weight:bold;'> Note:</span> "
       .. "the text reads as Czech, but Language is English.")
-    ok(env.ui():_button("Upload$"), "Upload")
+    ok(d:_button("Upload$"), "Upload")
   end)
 
   it("warns when the cues run past the end of the video (10 min here) or end at its start", function()

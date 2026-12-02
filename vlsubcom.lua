@@ -7106,10 +7106,10 @@ end
 function interface_upload_review()
   local review = upload_state.review
   local fields, form = review.fields, upload_state.form or {}
-  local inline = {}
+  local notes = {}
   for _, warning in ipairs(review.warnings or {}) do
     if warning.field then
-      inline[warning.field] = " " .. warning_tag(warning.text)
+      notes[warning.field] = warning.text
     end
   end
   local row = 0
@@ -7118,17 +7118,28 @@ function interface_upload_review()
     dlg:add_label(label .. ":", 1, row, 1, 1)
     return dlg:add_label(value, 2, row, 3, 1)
   end
+  -- a note about the row above, on a row of its own and wrapped: a label
+  -- does not widen the window (macOS cuts it off)
+  local function note(field)
+    if notes[field] then
+      row = row + 1
+      dlg:add_label(warning_tag(wrap_text(notes[field], 60)), 2, row, 3, 1)
+    end
+  end
   row = row + 1
   dlg:add_label("<b>" .. strings.ui_upload_review .. "</b>", 1, row, 4, 1)
   line(strings.ui_upload_file, string.gsub(fields.subfilename, "[<>&]", ""))
-  line(strings.ui_upload_language, language_name(fields.sublanguageid) .. (inline.language or ""))
+  line(strings.ui_upload_language, language_name(fields.sublanguageid))
+  note("language")
   input_table["upload_film"] = line(strings.ui_upload_film, upload_state.film_line or film_text(upload_state.film
     or upload_state.new_film))
   if fields.season_number then
-    line(strings.ui_upload_episode, fields.season_number .. " / " .. fields.episode_number .. (inline.episode or ""))
+    line(strings.ui_upload_episode, fields.season_number .. " / " .. fields.episode_number)
+    note("episode")
   end
   if fields.moviehash then
-    line(strings.ui_upload_video, tr("ui_upload_video_hash", string.gsub(fields.moviefilename or "", "[<>&]", "")))
+    local video = string.gsub(fields.moviefilename or "", "[<>&]", "")
+    line(strings.ui_upload_video, wrap_text(tr("ui_upload_video_hash", video), 60))
   end
   line(strings.ui_filter_hearing_impaired, choice_text(CHOICE_AUTO, form.hi))
   line(strings.ui_filter_foreign_parts, choice_text(CHOICE_AUTO, form.foreign))
