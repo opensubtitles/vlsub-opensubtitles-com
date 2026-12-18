@@ -80,6 +80,12 @@ EXCEPTIONS[6] = {
      .. "username / password fields (labels were two columns wide). Every field starts in "
      .. "column 2 now. In the configuration window a drop-down's column is not compared.",
 }
+EXCEPTIONS[7] = {
+  name = "subtitle file names keep their spaces",
+  why = "bug fix (issue #53): since v1.3.1 every space in the video's name became '_', "
+     .. "so VLC no longer loaded the subtitle next to the video by itself. In both "
+     .. "recordings, runs of spaces and underscores in a subtitle file name count as one '_'.",
+}
 local DROP_CONFIG_KEYS = EXCEPTIONS[2].drop_config_keys
 DROP_CONFIG_KEYS.interfaceLanguage = true
 DROP_CONFIG_KEYS.detectedLanguage = true
@@ -127,6 +133,12 @@ local function make_normaliser(env)
     text = text:gsub(root .. "/(%d+)", function(n)
       return n == home_index and "<HOME>" or "<DIR>"
     end)
+    -- Exception 7: spaces / underscores in subtitle file names
+    if text:find(".srt", 1, true) then
+      text = text:gsub("[^/\n\"]+%.srt%f[^%w]", function(name)
+        return (name:gsub("[%s_]+", "_"))
+      end)
+    end
     for _, version in ipairs(VERSIONS) do
       text = text:gsub("%f[%d]" .. version .. "%f[%D]", "<VERSION>")
     end
@@ -387,5 +399,5 @@ print(string.format("\n%d sessions, %d steps compared on %s: %d identical, %d di
   ran, steps, _VERSION, ran - failed, failed))
 print("agreed exceptions: " .. EXCEPTIONS[1].name .. "; " .. EXCEPTIONS[2].name .. "; " .. EXCEPTIONS[3].name
   .. "; " .. EXCEPTIONS[4].name .. "; " .. EXCEPTIONS[5].name
-  .. "; " .. EXCEPTIONS[6].name)
+  .. "; " .. EXCEPTIONS[6].name .. "; " .. EXCEPTIONS[7].name)
 os.exit(failed == 0 and 0 or 1)

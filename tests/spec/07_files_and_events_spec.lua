@@ -31,6 +31,13 @@ describe("subtitle file names", function()
     eq(name, "a_b_c_d_e_f_g_h_i_j.en.srt")
   end)
 
+  it("spaces are kept, so the name matches the video and VLC loads it next time (issue #53)", function()
+    eq(saved_name("Sweetpea - s02e01 - Why Did You Have to Ruin Everything"),
+      "Sweetpea - s02e01 - Why Did You Have to Ruin Everything.en.srt")
+    eq(saved_name("a  b"), "a  b.en.srt")
+    eq(saved_name("a_b"), "a_b.en.srt")
+  end)
+
   it("very long names are cut to 180 bytes plus suffix", function()
     local name = saved_name("token=" .. string.rep("a1B2", 100))
     eq(#name, 180 + #".en.srt")
@@ -46,6 +53,7 @@ describe("subtitle file names", function()
   it("trailing dots and spaces are removed; an empty result becomes 'subtitle'", function()
     eq(saved_name("Movie. . ."), "Movie.en.srt")
     eq(saved_name("???"), "subtitle.en.srt")
+    eq(saved_name("Movie ?"), "Movie.en.srt")
   end)
 
   it("empty subtitle content is refused", function()
