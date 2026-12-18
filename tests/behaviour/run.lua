@@ -123,6 +123,12 @@ EXCEPTIONS[11] = {
      .. "the result's own page (the API's url) now. In that message the link's address "
      .. "is not compared; the message and its text must be the same.",
 }
+EXCEPTIONS[12] = {
+  name = "subtitle file names keep their spaces",
+  why = "bug fix (issue #53, 1.4.1): since v1.3.1 every space in the video's name became '_', "
+     .. "so VLC no longer loaded the subtitle next to the video by itself. In both "
+     .. "recordings, runs of spaces and underscores in a subtitle file name count as one '_'.",
+}
 local function same_download_link(text) -- exception 11
   if not text:find("Download link:", 1, true) then return text end
   return (text:gsub("<a href='https://www%.opensubtitles%.com/[^']*'>", "<a href='<SUBTITLE PAGE>'>"))
@@ -199,6 +205,12 @@ local function make_normaliser(env)
     text = text:gsub(root .. "/(%d+)", function(n)
       return n == home_index and "<HOME>" or "<DIR>"
     end)
+    -- Exception 12: spaces / underscores in subtitle file names
+    if text:find(".srt", 1, true) then
+      text = text:gsub("[^/\n\"]+%.srt%f[^%w]", function(name)
+        return (name:gsub("[%s_]+", "_"))
+      end)
+    end
     for _, version in ipairs(VERSIONS) do
       text = text:gsub("%f[%d]" .. version .. "%f[%D]", "<VERSION>")
     end
@@ -486,5 +498,5 @@ print(string.format("\n%d sessions, %d steps compared on %s: %d identical, %d di
 print("baseline: v" .. tostring((H.read_file(BASELINE) or ""):match('local app_version = "([^"]+)"'))
   .. "   agreed exceptions: " .. EXCEPTIONS[1].name .. "; " .. EXCEPTIONS[7].name
   .. "; " .. EXCEPTIONS[8].name .. "; " .. EXCEPTIONS[9].name .. "; " .. EXCEPTIONS[10].name
-  .. "; " .. EXCEPTIONS[11].name)
+  .. "; " .. EXCEPTIONS[11].name .. "; " .. EXCEPTIONS[12].name)
 os.exit(failed == 0 and 0 or 1)

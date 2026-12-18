@@ -19,11 +19,11 @@ describe("subtitle file names without a video (named after the API's file name)"
     return H.find_local("subtitle_file_name")({ SubFileName = file_name, SubLanguageID = language or "en", SubFormat = "srt" })
   end
 
-  -- (spaces become underscores: the name is made safe for every file system)
+  -- (spaces are kept; only characters Windows forbids are replaced)
   it("nothing is cut from a name that has no extension", function()
     eq(named("send.help.2026.1080p.web.h264-poke", "uk"), "send.help.2026.1080p.web.h264-poke.uk.srt")
-    eq(named("S02E05 Breakage"), "S02E05_Breakage.en.srt")
-    eq(named("Breaking Bad Season 2 Episode 05 - Breakage"), "Breaking_Bad_Season_2_Episode_05_-_Breakage.en.srt")
+    eq(named("S02E05 Breakage"), "S02E05 Breakage.en.srt")
+    eq(named("Breaking Bad Season 2 Episode 05 - Breakage"), "Breaking Bad Season 2 Episode 05 - Breakage.en.srt")
     eq(named("The.Matrix.1989"), "The.Matrix.1989.en.srt")
   end)
 
@@ -35,13 +35,13 @@ describe("subtitle file names without a video (named after the API's file name)"
 
   it("a language tag at the end is replaced by the code of the subtitle", function()
     eq(named("big_buck_bunny.eng", "hu"), "big_buck_bunny.hu.srt")
-    eq(named("Episode 5 - Breakage-eng"), "Episode_5_-_Breakage.en.srt")
+    eq(named("Episode 5 - Breakage-eng"), "Episode 5 - Breakage.en.srt")
     eq(named("The.Matrix.1999.Tubi.CC.en"), "The.Matrix.1999.Tubi.CC.en.srt")
     eq(named("film.fre.srt", "fr"), "film.fr.srt")
   end)
 
   it("other short endings are part of the name", function()
-    eq(named("Breaking Bad S02E05.DVDRip.cc.en.SNY"), "Breaking_Bad_S02E05.DVDRip.cc.en.SNY.en.srt")
+    eq(named("Breaking Bad S02E05.DVDRip.cc.en.SNY"), "Breaking Bad S02E05.DVDRip.cc.en.SNY.en.srt")
     eq(named("Movie.2020.WEB"), "Movie.2020.WEB.en.srt")
     eq(named("Movie.2020-YIFY"), "Movie.2020-YIFY.en.srt")
   end)
@@ -78,6 +78,13 @@ describe("subtitle file names", function()
     eq(name, "a_b_c_d_e_f_g_h_i_j.en.srt")
   end)
 
+  it("spaces are kept, so the name matches the video and VLC loads it next time (issue #53)", function()
+    eq(saved_name("Sweetpea - s02e01 - Why Did You Have to Ruin Everything"),
+      "Sweetpea - s02e01 - Why Did You Have to Ruin Everything.en.srt")
+    eq(saved_name("a  b"), "a  b.en.srt")
+    eq(saved_name("a_b"), "a_b.en.srt")
+  end)
+
   it("very long names are cut to 180 bytes plus suffix", function()
     local name = saved_name("token=" .. string.rep("a1B2", 100))
     eq(#name, 180 + #".en.srt")
@@ -93,6 +100,7 @@ describe("subtitle file names", function()
   it("trailing dots and spaces are removed; an empty result becomes 'subtitle'", function()
     eq(saved_name("Movie. . ."), "Movie.en.srt")
     eq(saved_name("???"), "subtitle.en.srt")
+    eq(saved_name("Movie ?"), "Movie.en.srt")
   end)
 
   it("empty subtitle content is refused", function()

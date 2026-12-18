@@ -30,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Subtitle file name when no video is open**: the name from the API lost its last four characters (assumed to be an extension, which most names do not have). Only a real subtitle extension and a trailing language tag are removed now.
 
 
+## [1.4.1] - 2026-12-18
+
+### Fixed
+- **Subtitle file names had underscores instead of spaces** ([#53](https://github.com/opensubtitles/vlsub-opensubtitles-com/issues/53)): since 1.3.1 a subtitle for `Show - s02e01 - Title.mkv` was saved as `Show_-_s02e01_-_Title.srt`, so VLC did not load it automatically the next time the video was played. The subtitle now has the video's name again; only characters Windows does not allow in file names (`< > : " / \ | ? *`) are replaced.
+
+### Verified
+- Windows 11 with VLC 3.0.24: 1.4.0 installed by hand searches, downloads and saves next to the video, and keeps the existing settings ([#52](https://github.com/opensubtitles/vlsub-opensubtitles-com/issues/52), thanks @phreich9).
+
 ## [1.4.0] - 2026-11-19
 
 ### Added

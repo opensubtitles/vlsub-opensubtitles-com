@@ -1999,36 +1999,33 @@ local function sanitize_filename(filename, max_length)
 
   max_length = max_length or 180
 
-  -- Step 1: Remove trailing dots and spaces FIRST (Windows quirk - not allowed)
-  local sanitized = string.gsub(filename, "[%. ]+$", "")
+  -- Spaces are kept: the subtitle must carry the video's exact name, or VLC
+  -- does not load it automatically next time (issue #53).
 
-  -- Step 2: Replace Windows forbidden characters with underscores
-  -- Forbidden: < > : " / \ | ? *
-  sanitized = string.gsub(sanitized, "[<>:\"/\\|?*]", "_")
+  -- Step 1: Replace Windows forbidden characters with underscores (a run of
+  -- them becomes one). Forbidden: < > : " / \ | ? *
+  local sanitized = string.gsub(filename, "[<>:\"/\\|?*]+", "_")
 
-  -- Step 3: Collapse multiple spaces/underscores into single underscore
-  sanitized = string.gsub(sanitized, "%s+", "_")
-  sanitized = string.gsub(sanitized, "_+", "_")
-
-  -- Step 4: Remove leading/trailing underscores
+  -- Step 2: Remove leading/trailing underscores left by the replacement, and
+  -- trailing dots and spaces (Windows does not allow them)
   sanitized = string.gsub(sanitized, "^_+", "")
-  sanitized = string.gsub(sanitized, "_+$", "")
+  sanitized = string.gsub(sanitized, "[%._ ]+$", "")
 
-  -- Step 5: Truncate to max_length if needed
+  -- Step 3: Truncate to max_length if needed
   if #sanitized > max_length then
     sanitized = string.sub(sanitized, 1, max_length)
 
-    -- Step 6: Don't leave half of a multi-byte UTF-8 character at the cut
+    -- Step 4: Don't leave half of a multi-byte UTF-8 character at the cut
     -- UTF-8 continuation bytes: 10xxxxxx (128-191, \128-\191)
     -- UTF-8 start bytes: 11xxxxxx (192-255, \192-\255)
     -- This pattern removes any incomplete UTF-8 sequence at the end
     sanitized = string.gsub(sanitized, "[\192-\255][\128-\191]*$", "")
 
-    -- Remove trailing underscore if truncation left one
-    sanitized = string.gsub(sanitized, "_+$", "")
+    -- The cut may end on an underscore, dot or space
+    sanitized = string.gsub(sanitized, "[%._ ]+$", "")
   end
 
-  -- Step 7: Ensure we didn't create an empty filename
+  -- Step 5: Ensure we didn't create an empty filename
   if sanitized == "" then
     return "subtitle"
   end
