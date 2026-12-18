@@ -38,6 +38,26 @@ describe("subtitle file names", function()
     eq(saved_name("a_b"), "a_b.en.srt")
   end)
 
+  it("the subtitle is named exactly like the video it was found for (issue #53, tested on a Mac)", function()
+    -- straight from the video's URI, as VLC passes it (spaces as %20), through
+    -- getFileInfo, to the file written next to the video
+    for _, video in ipairs({
+      "A.Friend.of.Dorothy 2025.mp4",
+      "Sweetpea - s02e01 - Why Did You Have to Ruin Everything.mkv",
+      "My_Movie_2020.mkv",
+    }) do
+      local dir = H.tmpdir()
+      local env = H.launch()
+      env.play("file://" .. dir .. "/" .. video:gsub(" ", "%%20"))
+      openSub.getFileInfo()
+      ok(openSub.saveAndLoadSubtitle("content", { SubFormat = "srt", SubLanguageID = "en" }) ~= false,
+        "saveAndLoadSubtitle returned false for " .. video)
+      local files = H.ls(dir)
+      eq(#files, 1, "files written for " .. video)
+      eq(files[1], (video:gsub("%.%w+$", "")) .. ".en.srt")
+    end
+  end)
+
   it("very long names are cut to 180 bytes plus suffix", function()
     local name = saved_name("token=" .. string.rep("a1B2", 100))
     eq(#name, 180 + #".en.srt")
